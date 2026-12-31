@@ -4,7 +4,7 @@ import { defineConfig, loadEnv } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 import { registrationPreview } from "./build/registration-preview";
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command, isPreview }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
   const services = {
     facsciences: env.VITE_BACKEND_FACSCIENCES,
@@ -12,7 +12,8 @@ export default defineConfig(({ mode }) => {
     preinscription: env.VITE_BACKEND_PREINSCRIPTION,
     webservices: env.VITE_BACKEND_WEBSERVICES,
   };
-  const proxy = Object.fromEntries(
+  // Production APIs may use relative paths; only the local server needs proxy targets.
+  const proxy = command === "serve" && !isPreview ? Object.fromEntries(
     Object.entries(services).filter(([, target]) => target).map(([service, target]) => {
       const url = new URL(target);
       // Local APIs may listen on IPv4 only.
@@ -24,7 +25,7 @@ export default defineConfig(({ mode }) => {
         rewrite: (requestPath: string) => requestPath.slice(prefix.length),
       }];
     }),
-  );
+  ) : {};
 
   return {
     plugins: [react(), tailwindcss(), registrationPreview(env.VITE_BACKEND_ADMIN)],
