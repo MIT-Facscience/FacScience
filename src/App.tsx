@@ -1,15 +1,13 @@
-import { lazy, Suspense } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { PublicRouteAccess } from "./components/public-route-access";
 import { Footer } from "./components/footer";
 import Navigation from "./components/navigation";
 import { ResultsProvider } from "@/pages/resultats/ResultsProvider";
+import InscriptionAccess from "./pages/inscription/InscriptionAccess";
 
-/**
- * Parcours de pré-inscription : page de saisie. Sur mobile, le footer du site
- * occupait plus de la moitié du défilement et détournait du formulaire ;
- * le contact reste accessible sous le formulaire.
- */
-const FOCUSED_ROUTES = ["/admission/preinscription"];
+// Keep admission forms focused on mobile; site links remain in the menu.
+const FOCUSED_ROUTES = ["/admission/preinscription", "/admission/inscription"];
 
 // Les pages sont chargées à la demande : le bundle initial ne contient plus
 // tout le site (jsPDF, recharts, webcam, etc.), ce qui accélère fortement le
@@ -50,11 +48,11 @@ const PreinscriptionWrapper = lazy(
   () => import("./pages/Preinscription/PreinscriptionWrapper")
 );
 const NotFound = lazy(() => import("./components/not-found"));
-const ResultatsPage = lazy(() => import("./pages/resultats/selection/page"));
+const loadSelectionResults = () => import("./pages/resultats/selection/page");
+const ResultatsPage = lazy(loadSelectionResults);
 const ListesAdmisPage = lazy(
   () => import("./pages/resultats/LicenceEtMaster/page")
 );
-const InscriptionPage = lazy(() => import("./pages/inscription/page"));
 const AuthorizedList = lazy(() => import("./pages/inscription/AuthorizedList"));
 
 function RouteFallback() {
@@ -71,6 +69,9 @@ function RouteFallback() {
 
 export default function App() {
   const { pathname } = useLocation();
+  useEffect(() => {
+    if (pathname === "/resultats/selection") void loadSelectionResults().catch(() => {});
+  }, [pathname]);
   const isFocusedRoute = FOCUSED_ROUTES.some((route) =>
     pathname.startsWith(route)
   );
@@ -81,6 +82,7 @@ export default function App() {
         {/* Header */}
         <Navigation />
 
+        <PublicRouteAccess>
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/" element={<HomePage />} />
@@ -123,6 +125,8 @@ export default function App() {
             />
             <Route path="/presentation/annuaires" element={<AnnuairePage />} />
             <Route path="/admission/modalite" element={<AdmissionPage />} />
+            <Route path="/admission" element={<Navigate to="/admission/inscription" replace />} />
+            <Route path="/admission/inscription" element={<InscriptionAccess />} />
             <Route
               path="/admission/references"
               element={<BankReferencesPage />}
@@ -133,7 +137,7 @@ export default function App() {
             />
             <Route
               path="/admission/inscription/6e9f2a8b3d1c4e5g7h8i"
-              element={<InscriptionPage />}
+              element={<Navigate to="/admission/inscription" replace />}
             />
             <Route
               path="/admission/inscription/autorises"
@@ -142,9 +146,9 @@ export default function App() {
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
+        </PublicRouteAccess>
 
-        {/* Sur mobile, le footer occupait plus de la moitié du défilement de la
-            pré-inscription : il est masqué là, mais conservé sur grand écran. */}
+        {/* Admission forms use a compact mobile layout. */}
         <div className={isFocusedRoute ? "hidden md:block" : undefined}>
           <Footer />
         </div>

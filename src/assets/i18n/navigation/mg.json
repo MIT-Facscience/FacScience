@@ -1,32 +1,49 @@
 {
-    "title": "Fakiolte an'ny siansa",
-    "universityName": "Oniversite an'Antananarivo",
-    "about": "Fampahafantarana",
-    "research": "Fikarohana",
-    "admission": "Fidirana",
-    "training": "Famiofana",
-    "results": "Vokatra",
-    "news": "Vaovao",
-    "resultsItems": {
-        "selection": "Tafiditra L1",
-        "licenceAndMaster": "Licence sy Master"
-    },
-    "contact": "Fifandraisana",
-    "language": "Fiteny",
-    "aboutItems": {
-        "history": "Tantara sy Mission",
-        "organigram": "Organigramme",
-        "vision": "Vision et Objectifs",
-        "directory": "Annuaire"
-    },
-    "researchItems": {
-        "labs": "Laboratoire",
-        "publications": "Publication"
-    },
-    "admissionItems": {
-        "modalities": "Modalités",
-        "inscription2025": "Fisoratana anarana 2025-2026",
-        "authorizedList": "Mpianatra nahazo alalana",
-        "bankReferences": "Ny Reféransiko"
-    }
+  "title": "Fakiolte an'ny siansa",
+  "universityName": "Oniversite an'Antananarivo",
+  "about": "Fampahafantarana",
+  "research": "Fikarohana",
+  "admission": "Fidirana",
+  "training": "Famiofana",
+  "results": "Vokatra",
+  "news": "Vaovao",
+  "resultsItems": {
+    "selection": "Tafiditra L1",
+    "licenceAndMaster": "Licence sy Master"
+  },
+  "contact": "Fifandraisana",
+  "language": "Fiteny",
+  "aboutItems": {
+    "history": "Tantara sy Mission",
+    "organigram": "Organigramme",
+    "vision": "Vision et Objectifs",
+    "directory": "Annuaire"
+  },
+  "researchItems": {
+    "labs": "Laboratoire",
+    "publications": "Publication"
+  },
+  "admissionItems": {
+    "modalities": "Modalités",
+    "inscription": "Fisoratana anarana {{annee}}",
+    "authorizedList": "Mpianatra nahazo alalana",
+    "bankReferences": "Ny Reféransiko",
+    "preinscription": "Fisoratana anarana mialoha",
+    "modalites": "Fepetra fidirana"
+  },
+  "registrationStatus": {
+    "loading": "Eo am-pampakarana ny fisoratana anarana…",
+    "closedTitle": "Mihidy ny fisoratana anarana",
+    "closed": "Mihidy amin'izao fotoana izao ny fisoratana anarana ho an'ny taom-pianarana {{annee}}.",
+    "unavailableTitle": "Tsy misy vetivety ny fisoratana anarana",
+    "unavailable": "Tsy voamarina raha misokatra ny fisoratana anarana. Andramo indray azafady.",
+    "retry": "Andramo indray"
+  },
+  "publicPages": {
+    "loading": "Eo am-pampidirana…",
+    "error": "Tsy afaka mampiditra ny pejy.",
+    "retry": "Andramo indray",
+    "closed": "Tsy misokatra ny pejy",
+    "description": "Mihidy vonjimaika ity pejy ity."
+  }
 }

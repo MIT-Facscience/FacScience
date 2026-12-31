@@ -13,6 +13,7 @@ import { } from 'react-router-dom';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BACKEND_ADMIN_URL } from '@/lib/api';
+import { useAdmission } from './admission-context';
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { motion } from 'framer-motion';
@@ -39,6 +40,7 @@ interface ApiResponse {
 }
 
 const AuthorizedList: React.FC = () => {
+    const { settings, loading: settingsLoading, error: settingsError } = useAdmission();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [data, setData] = useState<AuthorizedStudent[]>([]);
@@ -57,12 +59,20 @@ const AuthorizedList: React.FC = () => {
     }, [searchTerm]);
 
     const fetchAuthorizedStudents = async () => {
+        if (!settings) {
+            if (!settingsLoading && settingsError) {
+                setLoading(false);
+                setError("Impossible de déterminer l'année universitaire active.");
+            }
+            return;
+        }
         setLoading(true);
         setError(null);
         try {
             const url = new URL(`${BACKEND_ADMIN_URL}/api/Import/authorized-students`);
             url.searchParams.append('page', page.toString());
             url.searchParams.append('pageSize', pageSize.toString());
+            url.searchParams.append('idAnnee', settings.idAnnee.toString());
             if (debouncedSearch) {
                 url.searchParams.append('search', debouncedSearch);
             }
@@ -84,7 +94,7 @@ const AuthorizedList: React.FC = () => {
 
     useEffect(() => {
         fetchAuthorizedStudents();
-    }, [page, debouncedSearch]);
+    }, [page, debouncedSearch, settings?.idAnnee, settingsLoading, settingsError]);
 
     const totalPages = Math.ceil(total / pageSize);
 
@@ -100,7 +110,7 @@ const AuthorizedList: React.FC = () => {
                                 <span className="truncate">Liste des Autorisés</span>
                             </h1>
                             <p className="mt-1 text-sm md:text-base text-slate-500 font-medium">
-                                Étudiants autorisés à s'inscrire pour l'année 2025-2026
+                                Étudiants autorisés à s'inscrire pour l'année {settings?.anneeUniversitaire}
                             </p>
                         </div>
 

@@ -1,3 +1,4 @@
+import { useAdmission } from "@/pages/inscription/admission-context";
 import { Briefcase, GraduationCap, LifeBuoy } from "lucide-react";
 import {
   memo,
@@ -140,12 +141,13 @@ const FormationChoice = memo(function FormationChoice({
 }) {
   const { t } = useTranslation("admission");
 
+  const { settings } = useAdmission();
   return (
     <section className="ps-rise">
       <div className="grid items-center gap-5 sm:gap-8 lg:grid-cols-[1.05fr_0.95fr]">
         <div className="space-y-2.5 sm:space-y-4">
           <p className="inline-flex items-center gap-2 rounded-full border border-ps-violet-200/70 bg-white/70 px-3.5 py-1.5 text-xs font-semibold text-ps-violet-700 backdrop-blur">
-            {t("formulaire.hero.badge")}
+            {t("formulaire.hero.badge")} · {settings?.anneeUniversitaire}
           </p>
           <h1 className="font-display text-2xl leading-tight font-semibold tracking-tight text-ps-ink sm:text-4xl">
             {t("formulaire.formationChoice.title")}
@@ -272,7 +274,8 @@ const Formulaire: React.FC = () => {
 
   // Brouillon de l'onglet : un rafraîchissement accidentel ne fait plus perdre
   // la saisie en cours.
-  const initialDraft = useRef(loadWizardDraft()).current;
+  const yearId = useAdmission().settings!.idAnnee;
+  const [initialDraft] = useState(() => loadWizardDraft(yearId));
 
   const [formationType, setFormationType] = useState<FormationType | null>(
     initialDraft.formationType
@@ -305,8 +308,8 @@ const Formulaire: React.FC = () => {
   // Sauvegarde du brouillon à chaque avancée (les étapes ne remontent l'état
   // qu'au clic sur "Continuer", donc les écritures restent rares).
   useEffect(() => {
-    saveWizardDraft({ formationType, bacType, wizard });
-  }, [formationType, bacType, wizard]);
+    saveWizardDraft(yearId, { formationType, bacType, wizard });
+  }, [yearId, formationType, bacType, wizard]);
 
   const malagasyTitles = useMemo(() => {
     const titles = t("formulaire.steps.malagasy", { returnObjects: true });
@@ -434,14 +437,14 @@ const Formulaire: React.FC = () => {
    * pour qu'un rafraîchissement ultérieur reparte d'une page vierge.
    */
   const handleSubmitted = useCallback(() => {
-    clearWizardDraft();
-  }, []);
+    clearWizardDraft(yearId);
+  }, [yearId]);
 
   const handleComplete = useCallback(() => {
-    clearWizardDraft();
+    clearWizardDraft(yearId);
     dispatch({ type: "restart" });
     navigate("/admission/modalite");
-  }, [navigate]);
+  }, [navigate, yearId]);
 
   const applicationData: ApplicationData | null = useMemo(() => {
     if (!wizard.candidate || !wizard.selectedProgram) return null;

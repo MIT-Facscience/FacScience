@@ -1,0 +1,177 @@
+import type { RegistrationFlow } from "./InscriptionChoices";
+
+export type InscriptionStep =
+  | "selection" | "l1-form" | "others-form"
+  | "others-portal-selection" | "portal-selection" | "bank-reference"
+  | "photo-capture" | "identity-documents" | "student-info" | "success";
+
+export interface L1StudentInfo {
+  nomPrenom?: string | null;
+  sexe?: string | null;
+  dateNaissance?: string | null;
+  lieuNaissance?: string | null;
+  email?: string | null;
+  tel?: string | null;
+  cin?: string | null;
+  dateDelivrance?: string | null;
+  idEtudiant?: number;
+  estBacEtranger?: boolean;
+}
+
+export interface EligiblePortal {
+  idPortail: number;
+  nomPortail: string;
+  abbreviation: string;
+  mention?: string;
+  niveau?: string;
+  idPreinscription: number;
+  statut: string;
+  idMpn?: number;
+  nextCode?: string;
+  Niveau?: string;
+  estProfessionnalisant?: boolean;
+  studentInfo?: L1StudentInfo;
+}
+
+export interface AuthorizedPortal extends EligiblePortal {
+  idMpn: number;
+  estRedoublant?: boolean;
+  statusLibelle?: string;
+}
+
+export interface ReenrollmentData {
+  idEtudiant: number;
+  idMpn: number;
+  codeRedoublement?: string;
+}
+
+export interface RegistrationDraft {
+  id: string;
+  academicYear: string;
+  updatedAt: number;
+  step: InscriptionStep;
+  formStep: number;
+  flow: RegistrationFlow;
+  isForeignBac: boolean;
+  receiptMode: "separate" | "combined";
+  eligiblePortals: EligiblePortal[];
+  authorizedPortals: AuthorizedPortal[];
+  selectedPortal: EligiblePortal | null;
+  l1Data: { baccNum: string; baccYear: string };
+  othersData: { inscriptionNum: string };
+  reenrollmentData: ReenrollmentData | null;
+  hasNoCin: boolean;
+  values: Record<string, string | undefined>;
+}
+
+export interface RegistrationImages {
+  photo: string | null;
+  rawPhoto: string | null;
+  cinRectoImage: string | null;
+  cinVersoImage: string | null;
+  acteNaissanceImage: string | null;
+}
+
+const DRAFT_KEY = "facsciences:inscription:v1";
+const MAX_AGE = 4 * 60 * 60 * 1000;
+const steps: InscriptionStep[] = [
+  "selection", "l1-form", "others-form", "others-portal-selection",
+  "portal-selection", "bank-reference", "photo-capture",
+  "identity-documents", "student-info", "success",
+];
+
+export function isInscriptionStep(value: unknown): value is InscriptionStep {
+  return steps.includes(value as InscriptionStep);
+}
+
+// Only the small text snapshot is synchronous. Photos stay out of sessionStorage
+// and are written separately, so typing never serializes megabytes of images.
+export function saveRegistrationDraft(draft: RegistrationDraft) {
+  try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* Storage can be disabled. */ }
+}
+
+export function readRegistrationDraft(academicYear: string): RegistrationDraft | null {
+  try {
+    const draft: RegistrationDraft | null = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null");
+    if (!draft) return null;
+    if (typeof draft.id !== "string" || draft.academicYear !== academicYear ||
+        !Number.isFinite(draft.updatedAt) || Date.now() - draft.updatedAt > MAX_AGE ||
+        !isInscriptionStep(draft.step) || draft.step === "selection" || draft.step === "success" ||
+        !Number.isInteger(draft.formStep) || draft.formStep < 0 || draft.formStep > 3 ||
+        !["l1", "others"].includes(draft.flow) ||
+        !Array.isArray(draft.eligiblePortals) || !Array.isArray(draft.authorizedPortals) ||
+        !draft.l1Data || !draft.othersData || !draft.values ||
+        Object.values(draft.values).some(value => typeof value !== "string") ||
+        (!["l1-form", "others-form", "portal-selection", "others-portal-selection"].includes(draft.step) &&
+          (!draft.selectedPortal || typeof draft.selectedPortal.nomPortail !== "string"))) {
+      clearRegistrationDraft(typeof draft.id === "string" ? draft.id : undefined);
+      return null;
+    }
+    return draft;
+  } catch {
+    clearRegistrationDraft();
+    return null;
+  }
+}
+
+interface StoredImages { id: string; updatedAt: number; images: RegistrationImages }
+let database: Promise<IDBDatabase | null> | undefined;
+
+function imageDatabase() {
+  database ??= new Promise<IDBDatabase | null>(resolve => {
+    try {
+      const request = indexedDB.open("facsciences-inscription", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("images", { keyPath: "id" });
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => { db.close(); database = undefined; };
+        // Expire abandoned images, including those from closed tabs.
+        const transaction = db.transaction("images", "readwrite");
+        const cursor = transaction.objectStore("images").openCursor();
+        cursor.onsuccess = () => {
+          if (!cursor.result) return;
+          if (Date.now() - (cursor.result.value as StoredImages).updatedAt > MAX_AGE) cursor.result.delete();
+          cursor.result.continue();
+        };
+        resolve(db);
+      };
+      request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return database;
+}
+
+export async function readRegistrationImages(id: string): Promise<RegistrationImages | null> {
+  const db = await imageDatabase();
+  if (!db) return null;
+  return new Promise(resolve => {
+    try {
+      const request = db.transaction("images").objectStore("images").get(id);
+      request.onsuccess = () => {
+        const record = request.result as StoredImages | undefined;
+        resolve(record && Date.now() - record.updatedAt <= MAX_AGE ? record.images : null);
+      };
+      request.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+
+export async function saveRegistrationImages(id: string, images: RegistrationImages) {
+  const db = await imageDatabase();
+  if (!db) return;
+  return new Promise<void>(resolve => {
+    try {
+      const transaction = db.transaction("images", "readwrite");
+      transaction.oncomplete = transaction.onerror = transaction.onabort = () => resolve();
+      transaction.objectStore("images").put({ id, updatedAt: Date.now(), images } satisfies StoredImages);
+    } catch { resolve(); }
+  });
+}
+
+export function clearRegistrationDraft(id?: string) {
+  try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* Storage can be disabled. */ }
+  if (id) void imageDatabase().then(db => {
+    try { db?.transaction("images", "readwrite").objectStore("images").delete(id); } catch { /* Best effort cleanup. */ }
+  });
+}

@@ -148,10 +148,10 @@ function lastReachableStep(state: WizardState): number {
 }
 
 /** Recharge le brouillon de l'onglet courant (sessionStorage), si valide. */
-export function loadWizardDraft(): WizardDraft {
+export function loadWizardDraft(yearId: number): WizardDraft {
   if (typeof window === "undefined") return emptyDraft;
   try {
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    const raw = window.sessionStorage.getItem(STORAGE_KEY + ":" + yearId);
     if (!raw) return emptyDraft;
 
     const parsed = JSON.parse(raw) as Partial<WizardDraft>;
@@ -191,19 +191,19 @@ export function loadWizardDraft(): WizardDraft {
   }
 }
 
-export function saveWizardDraft(draft: WizardDraft): void {
+export function saveWizardDraft(yearId: number, draft: WizardDraft): void {
   if (typeof window === "undefined") return;
   try {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(draft));
+    window.sessionStorage.setItem(STORAGE_KEY + ":" + yearId, JSON.stringify(draft));
   } catch {
     // sessionStorage indisponible (navigation privée) : on continue sans brouillon.
   }
 }
 
-export function clearWizardDraft(): void {
+export function clearWizardDraft(yearId: number): void {
   if (typeof window === "undefined") return;
   try {
-    window.sessionStorage.removeItem(STORAGE_KEY);
+    window.sessionStorage.removeItem(STORAGE_KEY + ":" + yearId);
   } catch {
     // ignoré
   }

@@ -1,3 +1,4 @@
+import { useAdmission } from "@/pages/inscription/admission-context";
 import { useState } from 'react';
 import StepOne from './StepOne';
 import StepTwo from './StepTwo';
@@ -12,6 +13,7 @@ interface StepStrangerProps {
 }
 
 export default function StepStranger({ currentStep, onStepChange }: StepStrangerProps) {
+    const { settings } = useAdmission();
   const [personalInfo, setPersonalInfoState] = useState<ForeignPersonalInfo>({
     firstName: '', lastName: '', email: '', telephone: '', bacNationality: '', personalNationality: ''
   });
@@ -52,7 +54,7 @@ export default function StepStranger({ currentStep, onStepChange }: StepStranger
             documents: documents,
             bankInfo: bankInfo, 
             selectedProgram: selectedProgram
-          }
+          }, settings!.idAnnee
         );
         console.log('Résultat:', result);
         

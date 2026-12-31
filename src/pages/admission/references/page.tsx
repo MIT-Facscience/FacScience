@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { motion, AnimatePresence } from "framer-motion";
 import { Search, Loader2, AlertCircle, ArrowLeft, Plus, Hash, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { useAdmission } from "@/pages/inscription/admission-context";
 
 interface BankReference {
   idRb: number;
@@ -22,6 +23,8 @@ interface StudentReferences {
 }
 
 export default function BankReferencesPage() {
+  const { settings } = useAdmission();
+  const academicYear = settings?.anneeUniversitaire;
   const [numInscription, setNumInscription] = useState("");
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<StudentReferences | null>(null);
@@ -59,7 +62,7 @@ export default function BankReferencesPage() {
       const response = await fetch(`${BACKEND_ADMIN_URL}/api/Inscription/references/${numInscription.trim()}`);
       
       if (response.status === 404) {
-        setError("Aucune inscription trouvée pour ce numéro pour l'année 2025-2026.");
+        setError("Aucune inscription trouvée pour ce numéro pour l'année universitaire active.");
       } else if (!response.ok) {
         throw new Error("Une erreur est survenue lors de la récupération des données.");
       } else {
@@ -168,17 +171,17 @@ export default function BankReferencesPage() {
                     <h1 className="text-3xl md:text-4xl font-light text-slate-900 mb-2">
                         Vérification références
                     </h1>
-                    <p className="text-indigo-600 font-medium tracking-tight">Inscription Universitaire 2025-2026</p>
+                    <p className="text-indigo-600 font-medium tracking-tight">Inscription Universitaire {academicYear}</p>
                 </div>
 
                 <form onSubmit={handleSearch} className="space-y-6">
                     <div className="space-y-2">
                         <label className="text-xs font-bold text-slate-400 uppercase tracking-widest block ml-1">
-                            Numéro d'inscription 2025-2026
+                            Numéro d'inscription {academicYear}
                         </label>
                         <div className="relative group">
                             <Input
-                                placeholder="UAXXXXXFS2026XX"
+                                placeholder={academicYear ? `UAXXXXXFS${academicYear.split('-')[1]}XX` : "Numéro d'inscription"}
                                 value={numInscription}
                                 onChange={(e) => setNumInscription(e.target.value)}
                                 className="h-14 bg-slate-50 border-slate-200 focus:bg-white focus:ring-4 focus:ring-indigo-50/50 rounded-xl text-lg px-6 placeholder:text-slate-300 transition-all font-mono shadow-sm"

@@ -24,7 +24,7 @@ export const fetchCandidateInfo = async (
   return (await res.json()) as ResData;
 };
 
-export const submitApplication = async (applicationData: ApplicationData): Promise<ApiResponse<PreinscriptionReturn>> => {
+export const submitApplication = async (applicationData: ApplicationData, idAnnee: number): Promise<ApiResponse<PreinscriptionReturn>> => {
   try {
     const app: ApplicationData = applicationData;
 
@@ -35,7 +35,7 @@ export const submitApplication = async (applicationData: ApplicationData): Promi
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(app),
+        body: JSON.stringify({ ...app, idAnnee }),
       }
     );
 
@@ -74,7 +74,7 @@ export const submitApplication = async (applicationData: ApplicationData): Promi
 };
 
 export const submitForeignPreinscription = async (
-  applicationData: ForeignApplicationData
+  applicationData: ForeignApplicationData, idAnnee: number
 ): Promise<ApiResponse<PreinscriptionReturn>> => {
   try {
     const app: ForeignApplicationData = applicationData;
@@ -85,7 +85,7 @@ export const submitForeignPreinscription = async (
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(app),
+        body: JSON.stringify({ ...app, idAnnee }),
       }
     );
 

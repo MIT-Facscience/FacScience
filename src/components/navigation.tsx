@@ -1,8 +1,10 @@
+import { usePublicRouteAccess } from "@/lib/use-public-route-access";
 import { ChevronDown, Menu } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import PrimaryButton from "./ui/PrimaryButton";
 import { useTranslation } from "react-i18next";
+import { useAdmission } from "@/pages/inscription/admission-context";
 import {
   Select,
   SelectContent,
@@ -34,7 +36,19 @@ const resultItems = [
 export default function Navigation() {
   const [isOpen, setIsOpen] = useState(false);
   const location = useLocation();
+  const isRegistration = location.pathname.startsWith("/admission/inscription");
   const { i18n, t } = useTranslation("navigation");
+  const { settings } = useAdmission();
+  const isPageEnabled = usePublicRouteAccess();
+  const admissionItems = [
+    ...(settings?.inscriptionsOuvertes
+      ? [{ key: "inscription", to: "/admission/inscription" }]
+      : []),
+    { key: "preinscription", to: "/admission/preinscription" },
+    { key: "modalites", to: "/admission/modalite" },
+    { key: "authorizedList", to: "/admission/inscription/autorises" },
+    { key: "bankReferences", to: "/admission/references" },
+  ];
 
   const isActive = (path: string) => location.pathname === path;
   const isActiveParent = (base: string) => location.pathname.startsWith(base);
@@ -48,7 +62,7 @@ export default function Navigation() {
       <header className="fixed top-0 left-0 right-0 z-50 w-full">
         <div className="bg-white/95 backdrop-blur-xl border-b border-purple-200/30 shadow-sm">
           <div className="container mx-auto px-4 md:px-6 xl:px-8">
-            <div className="flex h-18 items-center justify-between">
+            <div className={`flex items-center justify-between ${isRegistration ? "h-16 sm:h-18" : "h-18"}`}>
               {/* Logo */}
               <Link to="/" className="flex items-center space-x-3">
                 <img
@@ -62,7 +76,7 @@ export default function Navigation() {
                   <h1 className="text-base sm:text-lg font-semibold text-sidebar-foreground tracking-tight">
                     {t("title")}
                   </h1>
-                  <h3 className="text-xs sm:text-sm font-medium text-muted-foreground tracking-tight">
+                  <h3 className={`${isRegistration ? "hidden sm:block" : ""} text-xs sm:text-sm font-medium text-muted-foreground tracking-tight`}>
                     {t("universityName")}
                   </h3>
                 </div>
@@ -71,9 +85,9 @@ export default function Navigation() {
               {/* Desktop Nav */}
               <nav className="hidden lg:flex items-center space-x-1">
                 {/* Présentation Dropdown */}
-                <div className="relative group">
+                <div hidden={!presentationItems.some(item => isPageEnabled(item.to))} className="relative group">
                   <button
-                    className={`flex items-center space-x-1 px-5 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 group-hover:bg-muted ${isActiveParent("/presentation")
+                    className={`flex items-center space-x-1 px-3 xl:px-4 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 group-hover:bg-muted ${isActiveParent("/presentation")
                       ? "text-primary bg-accent-foreground"
                       : "text-sidebar-primary hover:text-ring"
                       }`}
@@ -83,7 +97,7 @@ export default function Navigation() {
                   </button>
                   <div className="absolute top-full left-0 mt-1 w-80 bg-card backdrop-blur-xl rounded-2xl shadow-lg border border-purple-200/30 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-300 transform translate-y-2 group-hover:translate-y-0">
                     <div className="p-6 space-y-1">
-                      {presentationItems.map((item, index) => (
+                      {presentationItems.filter(item => isPageEnabled(item.to)).map((item, index) => (
                         <a
                           key={item.to}
                           href={item.to}
@@ -101,9 +115,9 @@ export default function Navigation() {
                 </div>
 
                 {/* Recherche Dropdown */}
-                <div className="relative group">
+                <div hidden={!rechercheItems.some(item => isPageEnabled(item.to))} className="relative group">
                   <button
-                    className={`flex items-center space-x-1 px-5 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 group-hover:bg-muted ${isActiveParent("/recherche")
+                    className={`flex items-center space-x-1 px-3 xl:px-4 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 group-hover:bg-muted ${isActiveParent("/recherche")
                       ? "text-primary bg-accent-foreground"
                       : "text-sidebar-primary hover:text-ring"
                       }`}
@@ -113,7 +127,7 @@ export default function Navigation() {
                   </button>
                   <div className="absolute top-full left-0 mt-1 w-80 bg-card backdrop-blur-xl rounded-2xl shadow-lg border border-purple-200/30 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-300 transform translate-y-2 group-hover:translate-y-0">
                     <div className="p-6 space-y-1">
-                      {rechercheItems.map((item, index) => (
+                      {rechercheItems.filter(item => isPageEnabled(item.to)).map((item, index) => (
                         <a
                           key={item.to}
                           href={item.to}
@@ -131,33 +145,33 @@ export default function Navigation() {
                 </div>
 
                 {/* Formation */}
-                <a
+                {isPageEnabled("/formation") && (<a
                   href="/formation"
-                  className={`px-5 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 relative group ${isActive("/formation")
+                  className={`px-3 xl:px-4 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 relative group ${isActive("/formation")
                     ? "text-primary bg-purple-50/70"
                     : "text-slate-700 hover:text-primary hover:bg-purple-50/50"
                     }`}
                 >
                   {t("training")}
                   <div className="absolute bottom-1 left-1/2 transform -translate-x-1/2 w-0 h-px bg-gradient-to-r from-purple-400 to-amber-400 transition-all duration-300 group-hover:w-8"></div>
-                </a>
+                </a>)}
 
                 {/* Actualités */}
-                <a
+                {isPageEnabled("/actualites") && (<a
                   href="/actualites"
-                  className={`px-5 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 relative group ${isActive("/actualites")
+                  className={`px-3 xl:px-4 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 relative group ${isActive("/actualites")
                     ? "text-primary bg-purple-50/70"
                     : "text-slate-700 hover:text-primary hover:bg-purple-50/50"
                     }`}
                 >
                   {t("news")}
                   <div className="absolute bottom-1 left-1/2 transform -translate-x-1/2 w-0 h-px bg-gradient-to-r from-purple-400 to-amber-400 transition-all duration-300 group-hover:w-8"></div>
-                </a>
+                </a>)}
 
 
-                <div className="relative group">
+                <div hidden={!resultItems.some(item => isPageEnabled(item.to))} className="relative group">
                   <button
-                    className={`flex items-center space-x-1 px-5 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 group-hover:bg-muted ${isActiveParent("/resultats")
+                    className={`flex items-center space-x-1 px-3 xl:px-4 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 group-hover:bg-muted ${isActiveParent("/resultats")
                       ? "text-primary bg-accent-foreground"
                       : "text-sidebar-primary hover:text-ring"
                       }`}
@@ -168,7 +182,7 @@ export default function Navigation() {
                   </button>
                   <div className="absolute top-full left-0 mt-1 w-80 bg-card backdrop-blur-xl rounded-2xl shadow-lg border border-purple-200/30 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-300 transform translate-y-2 group-hover:translate-y-0">
                     <div className="p-6 space-y-1">
-                      {resultItems.map((item, index) => (
+                      {resultItems.filter(item => isPageEnabled(item.to)).map((item, index) => (
                         <a
                           key={item.to}
                           href={item.to}
@@ -186,6 +200,32 @@ export default function Navigation() {
                 </div>
 
 
+                <div hidden={!admissionItems.some(item => isPageEnabled(item.to))} className="relative group">
+                  <button
+                    className={`flex items-center space-x-1 px-3 xl:px-4 py-3 rounded-lg text-sm lg:text-base font-medium tracking-wide transition-all duration-300 group-hover:bg-muted ${isActiveParent("/admission")
+                      ? "text-primary bg-accent-foreground"
+                      : "text-sidebar-primary hover:text-ring"}`}
+                  >
+                    <span>{t("admission")}</span>
+                    <ChevronDown className="w-3.5 h-3.5 transition-transform duration-200 group-hover:rotate-180 text-primary" />
+                  </button>
+                  <div className="absolute top-full right-0 mt-1 w-80 bg-card rounded-2xl shadow-lg border border-purple-200/30 opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all duration-300">
+                    <div className="p-6 space-y-1">
+                      {admissionItems.filter(item => isPageEnabled(item.to)).map((item) => (
+                        <Link
+                          key={item.to}
+                          to={item.to}
+                          className={`block px-4 py-3 rounded-xl text-sm lg:text-base font-medium transition-all border-l-2 ${isActive(item.to)
+                            ? "bg-purple-100 text-focus border-focus"
+                            : "text-slate-600 hover:text-primary hover:bg-purple-50 border-transparent"}`}
+                        >
+                          {t(`admissionItems.${item.key}`, { annee: settings?.anneeUniversitaire })}
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
                 {/* Language Selector */}
                 <Select value={i18n.language} onValueChange={changeLanguage}>
                   <SelectTrigger className="w-fit h-9 bg-white border border-purple-200 text-sm font-medium text-slate-700 focus:ring-0 focus:outline-none mx-2">
@@ -199,13 +239,15 @@ export default function Navigation() {
                 </Select>
 
                 {/* Contact */}
-                <Link to="/contact">
+                {isPageEnabled("/contact") && (<Link to="/contact">
                   <PrimaryButton>{t("contact")}</PrimaryButton>
-                </Link>
+                </Link>)}
               </nav>
 
               {/* Mobile Menu Button */}
               <button
+                aria-label="Ouvrir le menu"
+                aria-expanded={isOpen}
                 className="lg:hidden p-2.5 text-sidebar-primary hover:text-primary hover:bg-muted rounded-lg transition-colors"
                 onClick={() => setIsOpen(!isOpen)}
               >
@@ -246,6 +288,7 @@ export default function Navigation() {
                     </div>
                   </Link>
                   <button
+                    aria-label="Fermer le menu"
                     onClick={() => setIsOpen(false)}
                     className="p-1.5 text-slate-500 hover:text-purple-600 transition-colors"
                   >
@@ -287,7 +330,13 @@ export default function Navigation() {
                     base: "/resultats",
                     namespace: "resultsItems"
                   },
-                ].map((section) => (
+                  {
+                    title: t("admission"),
+                    items: admissionItems,
+                    base: "/admission",
+                    namespace: "admissionItems"
+                  },
+                ].filter(section => section.items.some(item => isPageEnabled(item.to))).map((section) => (
                   <div key={section.title} className="space-y-3">
                     <h3
                       className={`font-semibold text-sm tracking-wide uppercase border-b pb-2 ${isActiveParent(section.base)
@@ -298,7 +347,7 @@ export default function Navigation() {
                       {section.title}
                     </h3>
                     <div className="space-y-1 ml-2">
-                      {section.items.map((item) => (
+                      {section.items.filter(item => isPageEnabled(item.to)).map((item) => (
                         <a
                           key={item.to}
                           href={item.to}
@@ -308,7 +357,7 @@ export default function Navigation() {
                             }`}
                           onClick={() => setIsOpen(false)}
                         >
-                          {t(`${section.namespace}.${item.key}`)}
+                          {t(`${section.namespace}.${item.key}`, { annee: settings?.anneeUniversitaire })}
                         </a>
                       ))}
                     </div>
@@ -334,7 +383,7 @@ export default function Navigation() {
                       base: "/contact",
                       special: true,
                     },
-                  ].map((link) => (
+                  ].filter(link => isPageEnabled(link.path)).map((link) => (
                     <a
                       key={link.name}
                       href={link.path}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useAdmission } from "@/pages/inscription/admission-context";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -21,7 +22,13 @@ import {
 import { useTranslation } from "react-i18next";
 
 export default function AdmissionPage() {
-  const { t } = useTranslation("admission");
+  const { t, i18n } = useTranslation("admission");
+  const { settings, routes } = useAdmission();
+  const year = settings?.anneeUniversitaire;
+  const end = routes?.find(route => route.path === "/admission/preinscription")?.closesAt;
+  const deadline = end ? new Intl.DateTimeFormat(i18n.language, {
+    dateStyle: "medium", timeStyle: "short", timeZone: "Indian/Antananarivo",
+  }).format(new Date(end)) : "—";
 
   const handleDownloadFiche = async (): Promise<void> => {
     try {
@@ -84,7 +91,7 @@ export default function AdmissionPage() {
                   {t("conditionadmission")}
                 </h1>
                 <p className="text-base sm:text-lg lg:text-xl text-purple-100 max-w-3xl mx-auto leading-relaxed">
-                  {t("detailsandmodality")}
+                  {t("detailsandmodality", { year })}
                 </p>
               </div>
             </motion.div>
@@ -101,7 +108,7 @@ export default function AdmissionPage() {
                   </CardHeader>
                   <CardContent>
                     <p className="text-2xl font-bold text-primary">
-                      15 Décembre 2025
+                      {deadline}
                     </p>
                     <p className="text-sm text-muted-foreground">
                       {t("depositdossiers")}
@@ -138,7 +145,7 @@ export default function AdmissionPage() {
                   <CardContent>
                     <p className="text-lg font-semibold">{t("bacheliers")}</p>
                     <p className="text-sm text-muted-foreground">
-                      {t("session")}
+                      {t("session", { year })}
                     </p>
                   </CardContent>
                 </Card>
@@ -318,7 +325,7 @@ export default function AdmissionPage() {
                     <CardHeader>
                       <CardTitle className="flex items-center gap-2">
                         <Calendar className="h-5 w-5 text-primary" />
-                        {t("calendar2025")}
+                        {t("calendar", { year })}
                       </CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-3">
@@ -328,13 +335,13 @@ export default function AdmissionPage() {
                             {t("deadlinedossier")}
                           </span>
                           <Badge variant="default" className="rounded-none">
-                            15 Décembre
+                            {deadline}
                           </Badge>
                         </div>
                         <div className="flex justify-between items-center p-3 bg-muted">
                           <span className="text-sm font-medium">{t("results")}</span>
                           <Badge variant="outline" className="rounded-none">
-                            Mi-Décembre
+                            —
                           </Badge>
                         </div>
                       </div>

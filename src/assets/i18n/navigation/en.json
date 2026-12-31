@@ -1,32 +1,49 @@
 {
-    "title": "Faculty of sciences",
-    "universityName": "University of Antananarivo",
-    "about": "About",
-    "research": "Research",
-    "admission": "Admission",
-    "training": "Training",
-    "results": "Results",
-    "news": "News",
-    "resultsItems": {
-        "selection": "Admission L1",
-        "licenceAndMaster": "Licence and Master"
-    },
-    "contact": "Contact",
-    "language": "Language",
-    "aboutItems": {
-        "history": "History and Mission",
-        "organigram": "Organizational Chart",
-        "vision": "Vision and Objectives",
-        "directory": "Directories"
-    },
-    "researchItems": {
-        "labs": "Laboratories",
-        "publications": "Publications"
-    },
-    "admissionItems": {
-        "modalities": "Procedures",
-        "inscription2025": "Registration 2025-2026",
-        "authorizedList": "Authorized List",
-        "bankReferences": "My References"
-    }
+  "title": "Faculty of sciences",
+  "universityName": "University of Antananarivo",
+  "about": "About",
+  "research": "Research",
+  "admission": "Admission",
+  "training": "Training",
+  "results": "Results",
+  "news": "News",
+  "resultsItems": {
+    "selection": "Admission L1",
+    "licenceAndMaster": "Licence and Master"
+  },
+  "contact": "Contact",
+  "language": "Language",
+  "aboutItems": {
+    "history": "History and Mission",
+    "organigram": "Organizational Chart",
+    "vision": "Vision and Objectives",
+    "directory": "Directories"
+  },
+  "researchItems": {
+    "labs": "Laboratories",
+    "publications": "Publications"
+  },
+  "admissionItems": {
+    "modalities": "Procedures",
+    "inscription": "Registration {{annee}}",
+    "authorizedList": "Authorized List",
+    "bankReferences": "My References",
+    "preinscription": "Pre-registration",
+    "modalites": "Admission requirements"
+  },
+  "registrationStatus": {
+    "loading": "Loading registration…",
+    "closedTitle": "Registration closed",
+    "closed": "Registration for the {{annee}} academic year is currently closed.",
+    "unavailableTitle": "Registration temporarily unavailable",
+    "unavailable": "We could not check whether registration is open. Please try again.",
+    "retry": "Try again"
+  },
+  "publicPages": {
+    "loading": "Loading…",
+    "error": "Unable to load pages.",
+    "retry": "Retry",
+    "closed": "Page unavailable",
+    "description": "This page is temporarily closed."
+  }
 }

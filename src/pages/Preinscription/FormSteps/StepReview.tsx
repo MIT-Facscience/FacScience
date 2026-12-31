@@ -1,3 +1,4 @@
+import { useAdmission } from "@/pages/inscription/admission-context";
 import {
   AlertCircle,
   ArrowLeft,
@@ -87,6 +88,7 @@ export function StepReview({
   onNewPortal,
 }: StepReviewProps) {
   const { t } = useTranslation("admission");
+  const { settings } = useAdmission();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [result, setResult] = useState<PreinscriptionReturn | null>(null);
@@ -103,7 +105,7 @@ export function StepReview({
     setIsSubmitting(true);
     setError(null);
 
-    const response = await submitApplication(applicationData);
+    const response = await submitApplication(applicationData, settings!.idAnnee);
 
     if (response.success && response.data) {
       setResult(response.data);
