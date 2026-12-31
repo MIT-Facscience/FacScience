@@ -69,7 +69,7 @@ const AuthorizedList: React.FC = () => {
         setLoading(true);
         setError(null);
         try {
-            const url = new URL(`${BACKEND_ADMIN_URL}/api/Import/authorized-students`);
+            const url = new URL(`${BACKEND_ADMIN_URL}/api/Import/authorized-students`, window.location.origin);
             url.searchParams.append('page', page.toString());
             url.searchParams.append('pageSize', pageSize.toString());
             url.searchParams.append('idAnnee', settings.idAnnee.toString());

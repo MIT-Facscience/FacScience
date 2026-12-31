@@ -8,6 +8,7 @@ import { Search, Download, Users, FileText, Calendar, CheckCircle2, GraduationCa
 import { useEffect, useState } from "react"
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
+import { BACKEND_ADMIN_URL } from "@/lib/api"
 
 type PortalType = {
   idPortail: number;
@@ -163,7 +164,7 @@ export default function CandidatsPreinscrits() {
     
     console.log('Requête avec pagination:', requestBody)
     
-    fetch(`https://siansa.univ-antananarivo.mg/admin/api/Selection/list-result`, {
+    fetch(`${BACKEND_ADMIN_URL}/api/Selection/list-result`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -213,7 +214,7 @@ export default function CandidatsPreinscrits() {
       pageSize: 10000
     }
 
-    fetch(`https://siansa.univ-antananarivo.mg/admin/api/Selection/list-result`, {
+    fetch(`${BACKEND_ADMIN_URL}/api/Selection/list-result`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -242,7 +243,7 @@ export default function CandidatsPreinscrits() {
   }
 
   useEffect(() => {
-    fetch(`https://siansa.univ-antananarivo.mg/admin/api/Selection/list-portail`, {
+    fetch(`${BACKEND_ADMIN_URL}/api/Selection/list-portail`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

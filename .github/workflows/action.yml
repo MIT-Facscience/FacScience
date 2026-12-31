@@ -28,11 +28,13 @@ jobs:
 
       # 3. Créer le fichier .env à partir des Secrets
       - name: Setup .env
+        env:
+          VITE_BACKEND_ADMIN: ${{ vars.VITE_BACKEND_ADMIN || '/admin' }}
         run: |
           echo "VITE_BACKEND_PREINSCRIPTION=${{ secrets.VITE_BACKEND_PREINSCRIPTION }}" >> .env
           echo "VITE_BACKEND_FACSCIENCES=${{ secrets.VITE_BACKEND_FACSCIENCES }}" >> .env
           echo "VITE_BACKEND_WEBSERVICES=${{ secrets.VITE_BACKEND_WEBSERVICES }}" >> .env
-          echo "VITE_BACKEND_ADMIN=${{ secrets.VITE_BACKEND_ADMIN }}" >> .env
+          echo "VITE_BACKEND_ADMIN=$VITE_BACKEND_ADMIN" >> .env
 
       # 4. Installer les dépendances
       - name: Install dependencies

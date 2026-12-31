@@ -28,7 +28,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
   ) : {};
 
   return {
-    plugins: [react(), tailwindcss(), registrationPreview(env.VITE_BACKEND_ADMIN)],
+    plugins: [react(), tailwindcss(), registrationPreview(env.VITE_BACKEND_ADMIN || "/admin")],
     server: {
       host: "0.0.0.0",
       port: 5173,

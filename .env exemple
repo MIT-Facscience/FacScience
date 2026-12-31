@@ -1,4 +1,7 @@
 VITE_BACKEND_PREINSCRIPTION=http://localhost:5174
 VITE_BACKEND_FACSCIENCES=http://localhost:5174
 VITE_BACKEND_WEBSERVICES=http://localhost:5174
+# Local : API .NET relayée par Vite.
+# GitHub Actions utilise /admin sur le domaine public en production.
+# Pour le modifier, définir la variable GitHub VITE_BACKEND_ADMIN (pas un secret).
 VITE_BACKEND_ADMIN=http://localhost:5174
