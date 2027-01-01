@@ -5,13 +5,16 @@ import { Button } from "@/components/ui/button";
 import { useAdmission } from "./admission-context";
 import InscriptionPage from "./page";
 import { InscriptionPreview } from "./InscriptionPreview";
+import { registrationPeriods } from "./registration-periods";
 
 export default function InscriptionAccess() {
-  const { settings, loading, error, refresh } = useAdmission();
+  const { settings, routes, loading, error, refresh } = useAdmission();
   const { t } = useTranslation("navigation");
   if (loading || (!settings && !error)) return <InscriptionPreview />;
 
-  if (!settings || !settings.inscriptionsOuvertes) {
+  const registrationsEnabled = routes?.find(route => route.path === "/admission/inscription")?.configuredEnabled
+    ?? settings?.inscriptionsOuvertes;
+  if (!settings || !registrationsEnabled) {
     const unavailable = !settings;
     const Icon = unavailable ? AlertCircle : LockKeyhole;
     return (
@@ -34,5 +37,5 @@ export default function InscriptionAccess() {
     );
   }
 
-  return <InscriptionPage key={settings.idAnnee} academicYear={settings.anneeUniversitaire} />;
+  return <InscriptionPage key={settings.idAnnee} academicYear={settings.anneeUniversitaire} periods={registrationPeriods(routes!)} />;
 }

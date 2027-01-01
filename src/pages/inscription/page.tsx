@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Loader } from "@/components/ui/loader";
 import { InscriptionLayout } from "./InscriptionLayout";
 import { readRegistrationDraft } from "./registration-draft";
+import type { RegistrationPeriods } from "./registration-periods";
 import {
   InscriptionChoices,
   type RegistrationFlow,
@@ -12,8 +13,10 @@ const InscriptionForm = lazy(loadInscriptionForm);
 
 export default function InscriptionPage({
   academicYear,
+  periods,
 }: {
   academicYear: string;
+  periods: RegistrationPeriods;
 }) {
   const [draft] = useState(() => readRegistrationDraft(academicYear));
   const [flow, setFlow] = useState<RegistrationFlow | null>(draft?.flow ?? null);
@@ -34,6 +37,7 @@ export default function InscriptionPage({
   }, [draft]);
 
   function start(value: RegistrationFlow) {
+    if (!periods[value].enabled) return;
     const step = value === "others" ? "others-form" : "l1-form";
     window.history.pushState(
       {
@@ -67,10 +71,11 @@ export default function InscriptionPage({
             initialFlow={flow}
             initialDraft={draft}
             onCompletionChange={setIsComplete}
+            periods={periods}
           />
         </Suspense>
       ) : (
-        <InscriptionChoices onSelect={start} onIntent={() => { void loadInscriptionForm().catch(() => {}); }} />
+        <InscriptionChoices periods={periods} onSelect={start} onIntent={() => { void loadInscriptionForm().catch(() => {}); }} />
       )}
     </InscriptionLayout>
   );

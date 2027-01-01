@@ -4,7 +4,8 @@ export interface ImageCompressionOptions {
 }
 
 export const DOCUMENT_IMAGE_OPTIONS: ImageCompressionOptions = { maxDimension: 2400, quality: 0.86 };
-export const PHOTO_IMAGE_OPTIONS: ImageCompressionOptions = { maxDimension: 720, quality: 0.86 };
+export const PHOTO_IMAGE_OPTIONS: ImageCompressionOptions = { maxDimension: 1440, quality: 0.95 };
+export const PHOTO_SOURCE_OPTIONS: ImageCompressionOptions = { maxDimension: 2560, quality: 0.98 };
 
 export interface ImageCompressionRequest {
   id: number;

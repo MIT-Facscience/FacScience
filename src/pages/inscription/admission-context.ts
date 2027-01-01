@@ -6,7 +6,16 @@ export interface AdmissionSettings {
   inscriptionsOuvertes: boolean;
 }
 
-export interface PublicRouteSetting { path: string; label: string; enabled: boolean; opensAt?: string | null; closesAt?: string | null; }
+export interface PublicRouteSetting {
+  path: string;
+  label: string;
+  enabled: boolean;
+  configuredEnabled?: boolean;
+  opensAt?: string | null;
+  closesAt?: string | null;
+  parentPath?: string | null;
+  parentEnabled?: boolean | null;
+}
 
 interface AdmissionContextValue {
   routes: PublicRouteSetting[] | null;

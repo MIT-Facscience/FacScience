@@ -109,14 +109,46 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease, transform .15s ease;
 }
 
 .registration-choice:disabled {
   cursor: progress;
 }
 
+.registration-choice[data-availability="closed"] {
+  cursor: not-allowed;
+  background: #f8fafc;
+}
+
+.registration-choice[data-availability="closed"] .registration-choice-icon {
+  color: #64748b;
+}
+
+.registration-choice-period {
+  display: block;
+  margin-top: .5rem;
+  color: #780376;
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .registration-choice:enabled:hover {
   border-color: #78037666;
+}
+
+.registration-choice:enabled:active {
+  transform: scale(.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .registration-choice {
+    transition: none;
+  }
+
+  .registration-choice:enabled:active {
+    transform: none;
+  }
 }
 
 .registration-choice:focus-visible,

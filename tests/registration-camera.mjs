@@ -33,15 +33,20 @@ async function fixture(options = {}) {
   });
   await page.route('**/api/Inscription/verify-*', route => {
     verificationCalls++;
-    if (options.renewal) return route.fulfill({ json: { studentInfo: { ...person, idEtudiant: 25, nom: 'TEST', prenom: 'Caméra' }, authorizedPortals: [{ ...portal, idMpn: 40, niveau: 'L2', estProfessionnalisant: true }] } });
+    if (options.renewal) return route.fulfill({ json: { studentInfo: { idEtudiant: 25, numInscription: 'PREVIOUS-CAMERA', nom: 'TEST', prenom: 'Caméra', photoBase64: 'data:image/jpeg;base64,old-photo' }, authorizedPortals: [{ ...portal, idMpn: 40, niveau: 'L2', estProfessionnalisant: true }] } });
     return route.fulfill(route.request().url().includes('verify-l1-pro')
       ? { status: 404, body: 'Absent' } : { json: { portals: [portal], studentInfo: person } });
   });
-  await page.route('**/api/inscription/create', route => {
+  await page.route(/\/api\/inscription\/create(?:-reinscription)?$/, route => {
     submission = route.request().postDataJSON();
     return route.fulfill({ json: { numInscription: 'TEST-CAMERA', nom: submission.nom, prenom: submission.prenom, nomPortail: portal.nomPortail, niveau: options.renewal ? 'L2' : 'L1' } });
   });
   await page.goto(origin + '/admission/inscription');
+  if (options.previousRenewal) {
+    await page.getByRole('button', { name: /Réinscription/ }).click();
+    await page.getByLabel(/Numéro d'inscription/).fill('STALE-RENEWAL');
+    await page.getByRole('button', { name: 'Choisir une inscription', exact: true }).click();
+  }
   await page.getByRole('button', { name: options.renewal ? /Réinscription/ : /Première inscription en L1/ }).click();
   if (options.renewal) await page.getByLabel(/Numéro d'inscription/).fill('PREVIOUS-CAMERA');
   else {
@@ -91,7 +96,8 @@ async function takePhoto(test) {
     return button && !button.disabled;
   });
   const size = await page.locator('.reactEasyCrop_Image').evaluate(image => ({ width: image.naturalWidth, height: image.naturalHeight }));
-  assert(Math.max(size.width, size.height) <= 1600, JSON.stringify(size));
+  assert(Math.max(size.width, size.height) <= 2560, JSON.stringify(size));
+  assert(Math.max(size.width, size.height) > 1600, 'Keep more photo detail before cropping');
 }
 
 async function acceptPhoto(test) {
@@ -119,7 +125,7 @@ async function done(test, label) {
 }
 
 try {
-  const full = await fixture();
+  const full = await fixture({ previousRenewal: true });
   const { page } = full;
   const calls = full.verificationCalls();
   const chooser = page.waitForEvent('filechooser');
@@ -160,10 +166,17 @@ try {
   await page.getByRole('button', { name: "Terminer l'inscription" }).click();
   await page.getByRole('heading', { name: 'Inscription enregistrée', exact: true }).waitFor();
   const payload = full.submission();
+  const photoSize = await page.evaluate(async source => {
+    const image = new Image(); image.src = source; await image.decode();
+    return { width: image.naturalWidth, height: image.naturalHeight };
+  }, payload.photoBase64);
+  assert.deepEqual(photoSize, { width: 1440, height: 1440 }, 'The uploaded portrait retains a sharp square image');
   assert.equal(payload.nom, 'TEST MODIFIÉ');
   assert.equal(payload.referenceAdmin, 'ADMIN-CAMERA');
   assert.equal(payload.referencePedago, 'PEDAGO-CAMERA');
   assert.equal(payload.numBacc, 'CAMERA-TEST');
+  assert.equal(payload.anneeBacc, 2026);
+  assert.equal(payload.numInscription, undefined, 'A previous renewal choice must not change the L1 submission period');
   assert.equal(payload.idPortail, 1);
   assert(payload.photoBase64 && payload.acteNaissanceBase64);
   assert.equal(await page.evaluate(key => sessionStorage.getItem(key), draftKey), null);
@@ -178,7 +191,27 @@ try {
   await renewal.page.getByRole('heading', { name: 'Références bancaires', exact: true }).waitFor();
   assert.equal(await renewal.page.getByLabel('Droit administratif', { exact: true }).inputValue(), 'ADMIN-CAMERA');
   assert.equal(await renewal.page.getByLabel('Droit pédagogique', { exact: true }).count(), 0);
-  await done(renewal, 'renewal, selected training, bank reference and browser back survive reload');
+  await renewal.page.getByRole('button', { name: 'Continuer', exact: true }).click();
+  await takePhoto(renewal);
+  await renewal.page.getByRole('button', { name: 'Valider la photo', exact: true }).click();
+  await renewal.page.getByRole('img', { name: 'Photo pour la carte d’étudiant', exact: true }).waitFor();
+  assert.equal(await renewal.page.locator('main').evaluate(element => element.scrollWidth > innerWidth), false);
+  await renewal.page.screenshot({ path: '/tmp/registration-renewal-photo.png', fullPage: true });
+  assert.equal(await renewal.page.getByRole('heading', { name: 'Pièce d’identité', exact: true }).count(), 0);
+  assert.equal(await renewal.page.getByRole('navigation', { name: 'Étapes de l’inscription' }).locator('li').count(), 3);
+  await imageSaved(renewal.page, 'photo');
+  await renewal.page.reload();
+  await renewal.page.getByRole('img', { name: 'Photo pour la carte d’étudiant', exact: true }).waitFor();
+  await renewal.page.getByRole('button', { name: 'Terminer la réinscription', exact: true }).click();
+  await renewal.page.getByRole('heading', { name: 'Inscription enregistrée', exact: true }).waitFor();
+  const renewalPayload = renewal.submission();
+  assert.equal(renewalPayload.numInscription, 'PREVIOUS-CAMERA');
+  assert.equal(renewalPayload.idMpn, 40);
+  assert.equal(renewalPayload.referenceAdmin, 'ADMIN-CAMERA');
+  assert(renewalPayload.photoBase64?.startsWith('data:image/jpeg;base64,'));
+  for (const field of ['nom', 'prenom', 'sexe', 'dateNaissance', 'lieuNaissance', 'adresse', 'telephone', 'email', 'cinRectoBase64', 'cinVersoBase64', 'acteNaissanceBase64'])
+    assert.equal(renewalPayload[field], undefined, 'Renewal omits ' + field);
+  await done(renewal, 'renewal only requests a new photo and payment; incomplete old profile, back and reload work');
 
   const focus = await fixture();
   focus.failure(true);
@@ -215,7 +248,9 @@ try {
       sessionStorage.setItem(draftKey, kind === 'corrupt' ? '{invalid' : JSON.stringify(draft));
     }, { draftKey, kind });
     await test.page.reload();
-    await test.page.getByRole('button', { name: /Première inscription en L1/ }).waitFor();
+    // The loading preview has the same choices, disabled until settings and the
+    // draft have been read. Wait for the actual usable form before inspecting storage.
+    await test.page.locator('.registration-choice:not(:disabled)').first().waitFor();
     assert.equal(await test.page.evaluate(key => sessionStorage.getItem(key), draftKey), null);
     await done(test, kind + ' draft is discarded');
   }
@@ -223,7 +258,7 @@ try {
   const closed = await fixture();
   closed.settings({ ...normalSettings, routes: [{ path: '/admission/inscription', enabled: false }] });
   await closed.page.reload();
-  await closed.page.getByRole('heading', { name: 'Page indisponible', exact: true }).waitFor();
+  await closed.page.getByRole('heading', { name: 'Inscriptions fermées', exact: true }).waitFor();
   assert.equal(await closed.page.getByRole('heading', { name: 'Votre photo', exact: true }).count(), 0);
   await done(closed, 'a saved draft cannot bypass registration closure');
 } finally { await browser.close(); }

@@ -1,5 +1,7 @@
 import React, { lazy, Suspense, useState } from "react";
 import { Link } from "react-router-dom";
+import { motion, useAnimationControls, useReducedMotion } from "framer-motion";
+import { Fade } from "@/components/animate-ui/primitives/effects/fade";
 import {
   RefreshCcw,
   ChevronLeft,
@@ -43,6 +45,7 @@ import {
   InscriptionChoices,
   type RegistrationFlow,
 } from "./InscriptionChoices";
+import { periodLabel, type RegistrationPeriods } from "./registration-periods";
 import {
   clearRegistrationDraft, isInscriptionStep, readRegistrationImages,
   saveRegistrationDraft, saveRegistrationImages,
@@ -116,11 +119,13 @@ export default function InscriptionForm({
   initialFlow,
   initialDraft,
   onCompletionChange,
+  periods,
 }: {
   academicYear: string;
   initialFlow: RegistrationFlow;
   initialDraft: RegistrationDraft | null;
   onCompletionChange: (isComplete: boolean) => void;
+  periods: RegistrationPeriods;
 }) {
   const startYear = Number(academicYear.split("-")[0]);
   const previousAcademicYear = `${startYear - 1}-${startYear}`;
@@ -131,6 +136,7 @@ export default function InscriptionForm({
   const [isRestoring, setIsRestoring] = useState(!!initialDraft);
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = React.useRef(false);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
   const processingImageRef = React.useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -216,6 +222,11 @@ export default function InscriptionForm({
         skipCurrentStage.current = false;
         isNavigatingBack.current = true;
         let { step: s, formStep: fs, mode: m, flow: f } = state;
+        if (f === "others" && (s === "identity-documents" || s === "student-info")) {
+          s = "photo-capture";
+          fs = 0;
+          m = "choice";
+        }
 
         // Special case: if we are on the success page, back button should go to selection
         if (currentStepRef.current === "success") {
@@ -298,37 +309,31 @@ export default function InscriptionForm({
   };
 
   const requiresAdministrative = !isForeignBac;
-  const requiresPedagogical = !selectedPortal?.estProfessionnalisant;
+  const requiresPedagogical = isForeignBac || !selectedPortal?.estProfessionnalisant;
   const allowsCombinedReceipt = requiresAdministrative && requiresPedagogical;
   const usesCombinedReceipt = allowsCombinedReceipt && receiptMode === "combined";
-  const requiredReference = usesCombinedReceipt
-    ? "referenceMixte"
-    : requiresAdministrative
-      ? "referenceAdmin"
-      : requiresPedagogical
-        ? "referencePedago"
-        : null;
   const referenceFields: {
     name: "referenceAdmin" | "referencePedago" | "referenceMixte";
     label: string;
-    required: boolean;
   }[] = usesCombinedReceipt
-    ? [{ name: "referenceMixte", label: "Droits administratif et pédagogique", required: true }]
+    ? [{ name: "referenceMixte", label: "Droits administratif et pédagogique" }]
     : [
         ...(requiresAdministrative
-          ? [{ name: "referenceAdmin" as const, label: "Droit administratif", required: true }]
+          ? [{ name: "referenceAdmin" as const, label: "Droit administratif" }]
           : []),
         ...(requiresPedagogical
-          ? [{ name: "referencePedago" as const, label: "Droit pédagogique", required: !requiresAdministrative }]
+          ? [{ name: "referencePedago" as const, label: "Droit pédagogique" }]
           : []),
       ];
   const registrationSchema = studentSchema.superRefine((data, ctx) => {
-    if (requiredReference && (data[requiredReference]?.trim().length ?? 0) < 3) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "Saisissez une référence d’au moins 3 caractères.",
-        path: [requiredReference],
-      });
+    for (const { name } of referenceFields) {
+      if ((data[name]?.trim().length ?? 0) < 3) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Saisissez une référence d’au moins 3 caractères.",
+          path: [name],
+        });
+      }
     }
   });
   const form = useForm<StudentFormValues>({
@@ -368,7 +373,10 @@ export default function InscriptionForm({
         }
       }
       // Keep the verified dossier and references if image storage is unavailable.
-      if (["identity-documents", "student-info"].includes(initialDraft.step) && !images?.photo) {
+      if (initialDraft.flow === "others" && ["identity-documents", "student-info"].includes(initialDraft.step)) {
+        setStep("photo-capture");
+        setFormStep(0);
+      } else if (["identity-documents", "student-info"].includes(initialDraft.step) && !images?.photo) {
         setStep("photo-capture");
       } else if (initialDraft.step === "student-info" &&
           !images?.acteNaissanceImage && !(images?.cinRectoImage && images.cinVersoImage)) {
@@ -450,6 +458,23 @@ export default function InscriptionForm({
   React.useEffect(() => {
     onCompletionChange(step === "success");
   }, [step, onCompletionChange]);
+
+  const reduceMotion = useReducedMotion();
+  const contentAnimation = useAnimationControls();
+  const flowOpen = !flow || periods[flow].enabled;
+  React.useEffect(() => {
+    if (isRestoring || isSubmitting || (!flowOpen && step !== "selection" && step !== "success")) return;
+    if (reduceMotion) {
+      contentAnimation.set({ opacity: 1, y: 0 });
+      return;
+    }
+    void contentAnimation.start({
+      opacity: [0.65, 1],
+      y: [6, 0],
+      transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
+    });
+    return () => contentAnimation.stop();
+  }, [contentAnimation, flow, flowOpen, formStep, isRestoring, isSubmitting, reduceMotion, step]);
 
   // Scroll to top on step changes
   React.useEffect(() => {
@@ -546,30 +571,48 @@ export default function InscriptionForm({
       setPhoto(croppedImage);
       setRawPhoto(null);
       setMode("choice");
-      setStep("identity-documents");
+      if (flow !== "others") setStep("identity-documents");
     });
   };
 
   const onStudentInfoSubmit = async (data: StudentFormValues) => {
     // Double check we are on the last step
-    if (formStep !== activeSteps.length - 1 || isSubmitting || processingImageRef.current) {
+    if ((flow !== "others" && formStep !== activeSteps.length - 1) || submittingRef.current || processingImageRef.current) {
+      return;
+    }
+    if (!photo) {
+      setError("Ajoutez une nouvelle photo pour votre carte d’étudiant.");
+      setStep("photo-capture");
+      return;
+    }
+    if (flow === "others" && (!reenrollmentData?.idMpn || !othersData.inscriptionNum.trim())) {
+      setError("Vérifiez à nouveau votre numéro d’inscription.");
+      setStep("others-form");
       return;
     }
 
+    submittingRef.current = true;
     setIsSubmitting(true);
     setError(null);
     try {
-      const payload = {
-        // L1 / Others
-        numBacc: l1Data.baccNum || undefined,
-        anneeBacc: l1Data.baccYear ? parseInt(l1Data.baccYear) : undefined,
-        numInscription: othersData.inscriptionNum || undefined,
+      const payment = {
+        photoBase64: photo,
+        referenceAdmin: requiresAdministrative && !usesCombinedReceipt ? data.referenceAdmin?.trim() : undefined,
+        referencePedago: requiresPedagogical && !usesCombinedReceipt ? data.referencePedago?.trim() : undefined,
+        referenceMixte: usesCombinedReceipt ? data.referenceMixte?.trim() : undefined,
+        anneeUniversitaire: academicYear,
+      };
+      const payload = flow === "others" ? {
+        ...payment,
+        numInscription: othersData.inscriptionNum.trim(),
+        idMpn: reenrollmentData!.idMpn,
+      } : {
+        // First registration
+        numBacc: flow === "l1" ? l1Data.baccNum || undefined : undefined,
+        anneeBacc: flow === "l1" && l1Data.baccYear ? parseInt(l1Data.baccYear) : undefined,
 
         // Selection
         idPortail: selectedPortal?.idPortail || 0,
-
-        // Photo
-        photoBase64: photo,
 
         // Identité
         nom: data.nom,
@@ -594,19 +637,14 @@ export default function InscriptionForm({
         telephone: data.telephone,
         email: data.email,
 
-        // Bank Ref
-        referenceAdmin: requiresAdministrative && !usesCombinedReceipt ? data.referenceAdmin?.trim() : undefined,
-        referencePedago: requiresPedagogical && !usesCombinedReceipt ? data.referencePedago?.trim() : undefined,
-        referenceMixte: usesCombinedReceipt ? data.referenceMixte?.trim() : undefined,
-
-        anneeUniversitaire: academicYear,
+        ...payment,
         idEtudiant: reenrollmentData?.idEtudiant,
         idMpn: reenrollmentData?.idMpn,
         codeRedoublement: reenrollmentData?.codeRedoublement,
       };
 
       const response = await fetch(
-        `${BACKEND_ADMIN_URL}/api/inscription/create`,
+        `${BACKEND_ADMIN_URL}/api/inscription/${flow === "others" ? "create-reinscription" : "create"}`,
         {
           method: "POST",
           headers: {
@@ -681,6 +719,7 @@ export default function InscriptionForm({
       // but for now let's stay on current step to show the error message.
       // setFormStep(0);
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -698,8 +737,8 @@ export default function InscriptionForm({
     e.target.value = "";
     if (!file) return;
     void processImage(async () => {
-      const { compressImage } = await import("@/lib/imageCompression");
-      const source = await compressImage(file, { maxDimension: 1600, quality: 0.92 });
+      const { compressImage, PHOTO_SOURCE_OPTIONS } = await import("@/lib/imageCompression");
+      const source = await compressImage(file, PHOTO_SOURCE_OPTIONS);
       if (currentStepRef.current !== "photo-capture") return;
       setCrop({ x: 0, y: 0 });
       setZoom(1);
@@ -877,6 +916,10 @@ export default function InscriptionForm({
       const data = await response.json();
 
       const { studentInfo, authorizedPortals: portals } = data;
+      if (!Array.isArray(portals) || portals.length === 0) {
+        throw new Error("Aucun portail autorisé pour cette année universitaire.");
+      }
+      if (studentInfo.numInscription) setOthersData({ inscriptionNum: studentInfo.numInscription });
       setIsForeignBac(studentInfo.estBacEtranger === true);
       form.setValue("nom", studentInfo.nom || "");
       form.setValue("prenom", studentInfo.prenom || "");
@@ -899,16 +942,11 @@ export default function InscriptionForm({
       form.setValue("telephone", formattedTel);
       form.setValue("adresse", studentInfo.adresse || "");
 
-      if (studentInfo.photoBase64) {
-        try {
-          const { compressImage, PHOTO_IMAGE_OPTIONS } = await import("@/lib/imageCompression");
-          const image = await (await fetch(studentInfo.photoBase64)).blob();
-          setPhoto(await compressImage(image, PHOTO_IMAGE_OPTIONS));
-        } catch {
-          // An unreadable old photo can be replaced at the photo step.
-          setPhoto(null);
-        }
-      }
+      setPhoto(null);
+      setRawPhoto(null);
+      setCinRectoImage(null);
+      setCinVersoImage(null);
+      setActeNaissanceImage(null);
 
       setAuthorizedPortals(portals);
 
@@ -970,6 +1008,16 @@ export default function InscriptionForm({
         : step === "student-info"
           ? 3
           : 0;
+  if (flow && step !== "selection" && step !== "success" && !periods[flow].enabled) {
+    return <div className="space-y-5">
+      <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        {flow === "l1" ? "Première inscription en L1" : "Réinscription"} · {periodLabel(periods[flow])}
+      </p>
+      <InscriptionChoices periods={periods} onSelect={value => {
+        setError(null); setFlow(value); setStep(value === "others" ? "others-form" : "l1-form");
+      }} />
+    </div>;
+  }
   return (
     <div
       className={cn(
@@ -978,9 +1026,10 @@ export default function InscriptionForm({
         step !== "selection" && step !== "success" && "pb-[calc(6rem+env(safe-area-inset-bottom))] sm:pb-0",
       )}
     >
-      <div ref={scrollAreaRef}>
+      <Fade ref={scrollAreaRef} initial={false} animate={contentAnimation}>
         {step === "selection" && (
           <InscriptionChoices
+            periods={periods}
             onSelect={(value) => {
               setError(null);
               setFlow(value);
@@ -1130,18 +1179,21 @@ export default function InscriptionForm({
                 tabIndex={-1}
                 className="text-xl font-semibold tracking-tight text-slate-900 outline-none sm:text-2xl"
               >
-                Formations disponibles
+                Portails disponibles
               </h2>
               <p className="text-slate-500 text-sm mt-1">
-                Choisissez votre formation.
+                Choisissez votre portail.
               </p>
             </div>
 
             <div className="space-y-3">
               {eligiblePortals.map((portal) => (
-                <button
+                <motion.button
                   key={portal.idMpn ? `mpn-${portal.idMpn}` : `portail-${portal.idPortail}`}
                   onClick={() => handlePortalSelect(portal)}
+                  whileHover={reduceMotion ? undefined : { x: 3 }}
+                  whileTap={reduceMotion ? undefined : { scale: 0.99 }}
+                  transition={{ duration: 0.15 }}
                   className="w-full group text-left p-4 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-primary/[0.025] hover:border-primary/20 transition-colors motion-reduce:transition-none flex items-center justify-between"
                 >
                   <div className="flex items-center gap-4 flex-1 min-w-0">
@@ -1165,7 +1217,7 @@ export default function InscriptionForm({
                     </div>
                   </div>
                   <ArrowRight className="w-4 h-4 text-slate-300 group-hover:text-primary/70 transition-colors" />
-                </button>
+                </motion.button>
               ))}
             </div>
           </section>
@@ -1187,18 +1239,21 @@ export default function InscriptionForm({
                 tabIndex={-1}
                 className="text-xl font-semibold tracking-tight text-slate-900 outline-none sm:text-2xl"
               >
-                Formations autorisées
+                Portails autorisés
               </h2>
               <p className="text-slate-500 text-sm mt-1">
-                Choisissez votre formation.
+                Choisissez votre portail.
               </p>
             </div>
 
             <div className="space-y-4">
               {authorizedPortals.map((portal, idx) => (
-                <button
+                <motion.button
                   key={idx}
                   onClick={() => handlePortalSelect(portal)}
+                  whileHover={reduceMotion ? undefined : { x: 3 }}
+                  whileTap={reduceMotion ? undefined : { scale: 0.99 }}
+                  transition={{ duration: 0.15 }}
                   className="w-full group text-left p-5 rounded-lg border border-slate-200 bg-slate-50/30 hover:bg-primary/[0.025] hover:border-primary/20 transition-colors motion-reduce:transition-none flex items-center justify-between relative overflow-hidden"
                 >
                   <div className="flex flex-col gap-2 relative z-10 w-full pr-8">
@@ -1238,7 +1293,7 @@ export default function InscriptionForm({
                       <ArrowRight className="w-5 h-5 text-slate-300 group-hover:text-primary transition-colors" />
                     </div>
                   </div>
-                </button>
+                </motion.button>
               ))}
             </div>
 
@@ -1340,10 +1395,12 @@ export default function InscriptionForm({
                             <Webcam
                               audio={false}
                               ref={webcamRef}
-                              screenshotFormat="image/jpeg"
-                              screenshotQuality={0.92}
+                              screenshotFormat="image/png"
+                              forceScreenshotSourceSize
                               videoConstraints={{
                                 facingMode: "user",
+                                width: { ideal: 1920 },
+                                height: { ideal: 1440 },
                               }}
                               onUserMediaError={(err) => {
                                 console.error("Erreur caméra :", err);
@@ -1446,10 +1503,10 @@ export default function InscriptionForm({
 
               {photo && (
                 <div className="flex flex-col items-center gap-6">
-                  <div className="relative w-40 h-40 rounded-full overflow-hidden">
+                  <div className="relative size-48 overflow-hidden rounded-lg">
                     <img
                       src={photo}
-                      alt="Final"
+                      alt="Photo pour la carte d’étudiant"
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -1463,11 +1520,15 @@ export default function InscriptionForm({
                       Changer
                     </Button>
                     <Button
-                      onClick={() => setStep("identity-documents")}
+                      aria-label={flow === "others" ? "Terminer la réinscription" : undefined}
+                      onClick={() => {
+                        if (flow === "others") void onStudentInfoSubmit(form.getValues());
+                        else setStep("identity-documents");
+                      }}
                       className="flex-1 bg-primary hover:bg-primary/90 text-white h-11 rounded-xl font-medium shadow-none"
                     >
                       <CheckCircle2 className="w-5 h-5 mr-2" />
-                      Continuer
+                      {flow === "others" ? "Terminer" : "Continuer"}
                     </Button>
                   </div>
                 </div>
@@ -1498,7 +1559,7 @@ export default function InscriptionForm({
               className="space-y-5"
               onSubmit={async (event) => {
                 event.preventDefault();
-                const valid = !requiredReference || await form.trigger(referenceFields.map(({ name }) => name));
+                const valid = referenceFields.length === 0 || await form.trigger(referenceFields.map(({ name }) => name));
                 if (valid) {
                   setError(null);
                   setMode("choice");
@@ -1527,18 +1588,15 @@ export default function InscriptionForm({
                   ))}
                 </fieldset>
               )}
-              {referenceFields.map(({ name, label, required }) => (
+              {referenceFields.map(({ name, label }) => (
                 <div key={name} className="space-y-2">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <Label htmlFor={name} className="text-sm font-medium text-slate-700">{label}</Label>
-                    {!required && <span className="text-xs text-slate-500">Facultatif</span>}
-                  </div>
+                  <Label htmlFor={name} className="text-sm font-medium text-slate-700">{label}</Label>
                   <Input
                     id={name}
                     {...form.register(name)}
                     onChange={(event) => form.setValue(name, event.target.value, { shouldDirty: true, shouldValidate: true })}
                     maxLength={20}
-                    aria-required={required}
+                    aria-required="true"
                     aria-invalid={!!form.formState.errors[name]}
                     aria-describedby={form.formState.errors[name] ? name + "-error" : undefined}
                     placeholder="Référence"
@@ -1801,11 +1859,11 @@ export default function InscriptionForm({
 
               {/* Progress Bar */}
               <div className="w-full bg-slate-100 h-1 mt-4 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-primary transition-colors duration-100 ease-out"
-                  style={{
-                    width: `${((formStep + 1) / activeSteps.length) * 100}%`,
-                  }}
+                <motion.div
+                  className="h-full w-full origin-left bg-primary"
+                  initial={false}
+                  animate={{ scaleX: (formStep + 1) / activeSteps.length }}
+                  transition={{ duration: reduceMotion ? 0 : 0.22, ease: "easeOut" }}
                 />
               </div>
             </div>
@@ -2235,7 +2293,7 @@ export default function InscriptionForm({
             </div>
           </section>
         )}
-      </div>
+      </Fade>
       {step !== "selection" && step !== "success" && (
         <nav
           aria-label="Étapes de l’inscription"
@@ -2248,7 +2306,7 @@ export default function InscriptionForm({
             )}
           >
             <span className="shrink-0 tabular-nums sm:hidden">
-              Étape {stage + 1} sur 4
+              Étape {stage + 1} sur {flow === "others" ? 3 : 4}
             </span>
             {stage > 0 && selectedPortal && (
               <span className="min-w-0 truncate font-medium text-slate-700 sm:whitespace-normal" title={selectedPortal.nomPortail}>
@@ -2256,19 +2314,26 @@ export default function InscriptionForm({
               </span>
             )}
           </p>
-          <ol className="grid grid-cols-4 gap-2 text-xs sm:gap-4">
-            {["Identification", "Paiement", "Documents", "Informations"].map(
+          <ol className={cn("grid gap-2 text-xs sm:gap-4", flow === "others" ? "grid-cols-3" : "grid-cols-4")}>
+            {(flow === "others" ? ["Identification", "Paiement", "Photo"] : ["Identification", "Paiement", "Documents", "Informations"]).map(
               (title, index) => (
                 <li
                   key={title}
                   aria-current={index === stage ? "step" : undefined}
                   className={cn(
-                    "min-w-0 border-t-2 sm:pt-2.5",
+                    "relative min-w-0 border-t-2 border-slate-200 sm:pt-2.5",
                     index <= stage
-                      ? "border-primary text-primary"
-                      : "border-slate-200 text-slate-400",
+                      ? "text-primary"
+                      : "text-slate-400",
                   )}
                 >
+                  <motion.span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 inset-x-0 h-0.5 origin-left bg-primary"
+                    initial={false}
+                    animate={{ scaleX: index <= stage ? 1 : 0 }}
+                    transition={{ duration: reduceMotion ? 0 : 0.22, ease: "easeOut" }}
+                  />
                   <span className="sr-only sm:not-sr-only">{title}</span>
                 </li>
               ),

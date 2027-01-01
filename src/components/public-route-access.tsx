@@ -18,7 +18,7 @@ export function PublicRouteAccess({ children }: { children: ReactNode }) {
       <button className="mt-4 underline" onClick={() => void refresh()}>{t("publicPages.retry")}</button>
     </div>}
   </main>;
-  if (!enabled) return <main className="flex min-h-[65vh] items-center justify-center px-6 pt-28 text-center">
+  if (!enabled && pathname.replace(/\/+$/, "").toLowerCase() !== "/admission/inscription") return <main className="flex min-h-[65vh] items-center justify-center px-6 pt-28 text-center">
     <div><h1 className="text-2xl font-semibold">{t("publicPages.closed")}</h1>
       <p className="mt-3 text-muted-foreground">{t("publicPages.description")}</p></div>
   </main>;
