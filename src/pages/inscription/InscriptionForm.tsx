@@ -1207,8 +1207,8 @@ export default function InscriptionForm({
                         {portal.nomPortail}
                       </div>
                       <div className="flex items-center gap-1.5 mt-1.5">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                        <span className="text-xs font-semibold text-emerald-600 tracking-normal">
+                        <CheckCircle2 className={`w-3 h-3 ${portal.statut === "Réorienté(e)" ? "text-amber-600" : "text-emerald-500"}`} />
+                        <span className={`text-xs font-semibold tracking-normal ${portal.statut === "Réorienté(e)" ? "text-amber-700" : "text-emerald-600"}`}>
                           {portal.statut.toLowerCase().includes("admissible")
                             ? "Admissible"
                             : portal.statut}

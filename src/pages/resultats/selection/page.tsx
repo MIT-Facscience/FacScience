@@ -119,7 +119,7 @@ function SelectionResults({ year, label }: { year: number; label: string }) {
       autoTable(doc, {
         startY: 33 + lines.length * 4,
         head: [[...(filters.academic ? ["Rang"] : []), "N° bac", "Année du bac", "Nom et prénom", "Portail", "Statut"]],
-        body: candidates.map(candidate => [ ...(filters.academic ? [candidate.rang] : []), candidate.bacNumber, candidate.anneeBacc,
+        body: candidates.map(candidate => [ ...(filters.academic ? [candidate.rang ?? "—"] : []), candidate.bacNumber, candidate.anneeBacc,
           candidate.prenom, candidate.portail, candidate.statut ]),
         styles: { fontSize: 8 }, headStyles: { fillColor: [120, 3, 118] },
       });
@@ -269,7 +269,7 @@ function SelectionResults({ year, label }: { year: number; label: string }) {
                   <tbody className="divide-y divide-slate-100">
                     {results.data.map((candidate, index) => (
                       <tr key={candidate.id + ":" + index} className="hover:bg-primary/[0.025]">
-                        {filters.academic && <td className="py-4 pr-2 pl-4 tabular-nums text-slate-400 sm:pl-6">{candidate.rang}</td>}
+                        {filters.academic && <td className="py-4 pr-2 pl-4 tabular-nums text-slate-400 sm:pl-6">{candidate.rang ?? "—"}</td>}
                         <td className="px-3 py-4 tabular-nums text-slate-700">{candidate.bacNumber}</td>
                         <td className="px-3 py-4 tabular-nums text-slate-500">{candidate.anneeBacc}</td>
                         <td className="px-3 py-4 leading-snug font-medium break-words text-slate-900">{candidate.prenom}</td>
@@ -285,7 +285,7 @@ function SelectionResults({ year, label }: { year: number; label: string }) {
                   <li key={candidate.id + ":" + index} className="space-y-3 px-4 py-5 sm:px-6">
                     <div className="flex items-start justify-between gap-4">
                       <p className="text-sm leading-relaxed font-medium break-words text-slate-900">{candidate.prenom}</p>
-                      {filters.academic && <span className="shrink-0 rounded-md bg-slate-50 px-2 py-1 text-xs tabular-nums text-slate-500">Rang {candidate.rang}</span>}
+                      {filters.academic && candidate.rang != null && <span className="shrink-0 rounded-md bg-slate-50 px-2 py-1 text-xs tabular-nums text-slate-500">Rang {candidate.rang}</span>}
                     </div>
                     <dl className="grid grid-cols-2 gap-3 text-xs">
                       <div><dt className="text-slate-500">N° bac</dt><dd className="mt-1 tabular-nums text-slate-800">{candidate.bacNumber}</dd></div>

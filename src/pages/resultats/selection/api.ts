@@ -1,7 +1,7 @@
 import { BACKEND_ADMIN_URL } from "@/lib/api";
 
 export type Portal = { idPortail: number; nomPortail: string; estAcademique: boolean };
-export type Candidate = { id: string; bacNumber: string; prenom: string; anneeBacc: string; portail: string; rang: number; statut: string };
+export type Candidate = { id: string; bacNumber: string; prenom: string; anneeBacc: string; portail: string; rang: number | null; statut: string };
 export type Results = { data: Candidate[]; currentPage: number; totalPages: number; totalItems: number; pageSize: number; idAnnee: number };
 export type Filters = { academic: boolean; portal: string; status: string; search: string; page: number; size: number };
 

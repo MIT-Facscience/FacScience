@@ -22,3 +22,5 @@ Pour vérifier le script de publication GitHub dans des dossiers temporaires loc
     node tests/deployment.mjs
 
 Un échec de copie conserve le HTML précédent et une publication réussie conserve les assets des onglets déjà ouverts. Ce test n’accède pas au serveur.
+
+`selection-reorientation.mjs` vérifie les résultats de sélection sur ordinateur et mobile avec des API simulées : statut et destinations des réorientés IT, absence de rang fictif, recherche et filtre de statut. Il se lance avec les mêmes variables Playwright et `PUBLIC_TEST_URL` que les autres tests navigateur. L’enregistrement réel dans les trois portails est couvert par `tests/RegistrationL1.Regression` dans le dépôt de l’administration, avec une API locale et un schéma PostgreSQL temporaire.
