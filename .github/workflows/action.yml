@@ -58,6 +58,9 @@ jobs:
   deploy:
     name: Deploy to Server
     needs: build-test
+    concurrency:
+      group: facscience-production
+      cancel-in-progress: false
 
     # Déploiement UNIQUEMENT après un push sur main
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -81,19 +84,8 @@ jobs:
           tags: tag:ci
           ping: ${{ secrets.VPS_HOST }}
 
-      # 10. Nettoyer le dossier cible sur le serveur
-      - name: Clean target folder
-        uses: appleboy/ssh-action@v1
-        with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          port: 22
-          script: |
-            rm -rf /var/www/facscience/*
-
-      # 11. Copier le build dans le dossier cible
-      - name: Copy build to folder
+      # Transférer sans interrompre la version publiée.
+      - name: Upload staged build
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -101,5 +93,33 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           port: 22
           source: "build/*"
-          target: "/var/www/facscience"
+          target: "/var/www/facscience/.deployments/${{ github.run_id }}-${{ github.run_attempt }}"
           strip_components: 1
+
+      # Publier les assets avant le HTML, sans supprimer ceux des onglets ouverts.
+      - name: Publish staged build
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: 22
+          script: |
+            set -eu
+            release="/var/www/facscience/.deployments/${{ github.run_id }}-${{ github.run_attempt }}"
+            live=/var/www/facscience
+            test -s "$release/index.html"
+            mkdir -p "$live"
+            cd "$release"
+            find . -type f ! -name '*.html' | while IFS= read -r file; do
+              target="$live/${file#./}"
+              mkdir -p "$(dirname "$target")"
+              cp -p "$file" "$target"
+            done
+            find . -type f -name '*.html' | while IFS= read -r file; do
+              target="$live/${file#./}"
+              mkdir -p "$(dirname "$target")"
+              cp -p "$file" "$target.next"
+              mv -f "$target.next" "$target"
+            done
+            rm -rf "$release"
