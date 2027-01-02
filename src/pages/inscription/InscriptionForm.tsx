@@ -12,7 +12,6 @@ import {
   Image as ImageIcon,
   Maximize2,
 } from "lucide-react";
-import Webcam from "react-webcam";
 import Cropper, { type Area } from "react-easy-crop";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
@@ -20,11 +19,10 @@ import { Loader } from "@/components/ui/loader";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { canvasToJpeg, compressImage, compressImageBlob, PHOTO_SOURCE_OPTIONS } from "@/lib/imageCompression";
+import { compressImage, compressImageBlob, PHOTO_SOURCE_OPTIONS } from "@/lib/imageCompression";
 import getCroppedImg from "@/lib/imageUtils";
 import { toast } from "sonner";
 import { BACKEND_ADMIN_URL } from "@/lib/api";
-import { useIsMobile } from "@/components/ui/use-mobile";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -183,16 +181,7 @@ export default function InscriptionForm({
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
   const cropImageRef = React.useRef<React.RefObject<HTMLImageElement> | null>(null);
-  const [mode, setMode] = useState<"choice" | "camera" | "crop">("choice");
-
-  const [cameraError, setCameraError] = useState<boolean | string>(false);
-  const [cameraReady, setCameraReady] = useState(false);
-  const [nativeCameraAttempted, setNativeCameraAttempted] = useState(initialDraft?.step === "photo-capture");
-  const webcamRef = React.useRef<Webcam>(null);
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
-  const cameraInputRef = React.useRef<HTMLInputElement>(null);
-
-  const isMobile = useIsMobile();
+  const [mode, setMode] = useState<"choice" | "crop">("choice");
 
   // Form states
   const [l1Data, setL1Data] = useState(initialDraft?.l1Data ?? { baccNum: "", baccYear: "" });
@@ -230,18 +219,16 @@ export default function InscriptionForm({
         }
         skipCurrentStage.current = false;
         isNavigatingBack.current = true;
-        let { step: s, formStep: fs, mode: m, flow: f } = state;
+        let { step: s, formStep: fs, flow: f } = state;
         if (f === "others" && (s === "identity-documents" || s === "student-info")) {
           s = "photo-capture";
           fs = 0;
-          m = "choice";
         }
 
         // Special case: if we are on the success page, back button should go to selection
         if (currentStepRef.current === "success") {
           s = "selection";
           fs = 0;
-          m = "choice";
           f = null;
           // Replace the state in history to effectively "clear" the path on future backs/forwards
           window.history.replaceState(
@@ -259,8 +246,8 @@ export default function InscriptionForm({
         // Sync all relevant states
         setStep(s);
         setFormStep(fs);
-        // Crop previews are transient: a browser history entry may outlive the image.
-        setMode(m === "crop" ? "choice" : m);
+        // Old webcam entries and expired crop previews return to native capture.
+        setMode("choice");
         setFlow(f);
 
         // Cleanup photo states if moving out of crop mode
@@ -728,35 +715,7 @@ export default function InscriptionForm({
     setPhoto(null);
     setRawPhoto(null);
     setMode("choice");
-    setCameraError(false);
-  };
-
-  const capture = () => {
-    void processImage(async () => {
-      const video = webcamRef.current?.video;
-      if (!video?.videoWidth || !video.videoHeight) throw new Error("La caméra n’est pas encore prête. Réessayez.");
-      const canvas = document.createElement("canvas");
-      try {
-        const scale = Math.min(1, PHOTO_SOURCE_OPTIONS.maxDimension / Math.max(video.videoWidth, video.videoHeight));
-        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-        const context = canvas.getContext("2d");
-        if (!context) throw new Error("Impossible de préparer la photo sur cet appareil.");
-        context.drawImage(video, 0, 0, canvas.width, canvas.height);
-        // Release the live camera before encoding/cropping, including on phones.
-        (video.srcObject as MediaStream | null)?.getTracks().forEach(track => track.stop());
-        setMode("choice");
-        const source = await canvasToJpeg(canvas, PHOTO_SOURCE_OPTIONS.quality);
-        if (currentStepRef.current !== "photo-capture") return;
-        setCrop({ x: 0, y: 0 });
-        setZoom(1);
-        setCroppedAreaPixels(null);
-        setRawPhoto(source);
-        setMode("crop");
-      } finally {
-        canvas.width = canvas.height = 0;
-      }
-    });
+    setError(null);
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -773,23 +732,6 @@ export default function InscriptionForm({
       setRawPhoto(source);
       setMode("crop");
     });
-  };
-
-  const triggerNativeCamera = () => {
-    persistDraft();
-    setError(null);
-    // Some Android camera apps return no file after a memory interruption.
-    // Keep the lighter, in-page option accessible even without a JS error.
-    setNativeCameraAttempted(true);
-    cameraInputRef.current?.click();
-  };
-
-  const openInlineCamera = () => {
-    persistDraft();
-    setError(null);
-    setCameraError(false);
-    setCameraReady(false);
-    setMode("camera");
   };
 
   const triggerFileUpload = (onFileRead: (result: string) => void) => {
@@ -1363,121 +1305,44 @@ export default function InscriptionForm({
             </div>
 
             <div className="flex flex-col items-center justify-center min-h-64">
-              <input
-                type="file"
-                accept="image/*"
-                ref={fileInputRef}
-                className="hidden"
-                onClick={persistDraft}
-                onChange={handleFileUpload}
-              />
-              <input
-                type="file"
-                accept="image/*"
-                capture="user"
-                ref={cameraInputRef}
-                className="hidden"
-                onClick={persistDraft}
-                onChange={handleFileUpload}
-              />
-
               {!photo && !rawPhoto && (
-                <>
-                  {mode === "choice" && (
-                    <div className="grid w-full gap-3 sm:grid-cols-2">
-                      <button
-                        disabled={isProcessingImage}
-                        onClick={() => {
-                          const phone = isMobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-                          if (phone || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia) triggerNativeCamera();
-                          else openInlineCamera();
-                        }}
-                        className="flex flex-col items-center justify-center p-5 rounded-lg border border-slate-100 bg-slate-50 hover:border-primary hover:bg-primary/5 transition-colors gap-4 group"
-                      >
-                        <div className="size-12 rounded-lg bg-primary/10 flex items-center justify-center transition-transform">
-                          <Camera className="size-5 text-primary" />
-                        </div>
-                        <span className="font-medium text-slate-700">
-                          Prendre une photo
-                        </span>
-                      </button>
-
-                      <button
-                        disabled={isProcessingImage}
-                        onClick={() => fileInputRef.current?.click()}
-                        className="flex flex-col items-center justify-center p-5 rounded-lg border border-slate-100 bg-slate-50 hover:border-emerald-500 hover:bg-emerald-50 transition-colors gap-4 group"
-                      >
-                        <div className="size-12 rounded-lg bg-primary/5 flex items-center justify-center transition-transform">
-                          <ImageIcon className="w-8 h-8 text-primary" />
-                        </div>
-                        <span className="font-medium text-slate-700">
-                          Importer / Galerie
-                        </span>
-                      </button>
-                      {(error || nativeCameraAttempted) && window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === "function" && (
-                        <Button onClick={openInlineCamera} variant="outline" className="sm:col-span-2">
-                          Utiliser la caméra intégrée
-                        </Button>
-                      )}
+                <div className="grid w-full gap-3 sm:grid-cols-2">
+                  <div className="relative flex flex-col items-center justify-center gap-4 rounded-lg border border-slate-100 bg-slate-50 p-5 transition-colors hover:border-primary hover:bg-primary/5 focus-within:ring-2 focus-within:ring-primary">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="user"
+                      aria-label="Prendre une photo"
+                      disabled={isProcessingImage}
+                      className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
+                      onClick={() => { persistDraft(); setError(null); }}
+                      onChange={handleFileUpload}
+                    />
+                    <div aria-hidden="true" className="flex size-12 items-center justify-center rounded-lg bg-primary/10">
+                      <Camera className="size-5 text-primary" />
                     </div>
-                  )}
-
-                  {mode === "camera" && (
-                    <div className="flex flex-col items-center gap-6 w-full">
-                      <div className="relative w-full max-w-[320px] aspect-[4/5] bg-slate-900 rounded-lg overflow-hidden">
-                        {!cameraError ? (
-                          <Webcam
-                            audio={false}
-                            ref={webcamRef}
-                            videoConstraints={{
-                              facingMode: "user",
-                              width: { ideal: 1920, max: 2560 },
-                              height: { ideal: 1440, max: 2560 },
-                            }}
-                            onUserMediaError={(err) => {
-                              setCameraReady(false);
-                              const errorMessage =
-                                typeof err === "string"
-                                  ? err
-                                  : err.message ||
-                                    err.name ||
-                                    "Erreur inconnue";
-                              setCameraError(errorMessage);
-                            }}
-                            onCanPlay={() => setCameraReady(true)}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-slate-400 bg-slate-800">
-                            <Camera className="w-12 h-12 mb-4 opacity-50" />
-                            <p className="text-sm text-center font-medium text-slate-300">
-                              Caméra inaccessible
-                            </p>
-                            <p className="text-xs text-center text-slate-500 mt-1 mb-4 max-w-[200px] break-words">
-                              {typeof cameraError === "string"
-                                ? cameraError
-                                : "Vérifiez vos permissions"}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                      {cameraError ? (
-                        <Button onClick={triggerNativeCamera} variant="outline" className="w-full max-w-xs">
-                          Utiliser l’appareil photo
-                        </Button>
-                      ) : (
-                        <Button
-                          onClick={capture}
-                          disabled={isProcessingImage || !cameraReady}
-                          className="w-full max-w-xs bg-primary hover:bg-primary/90 text-white h-11 rounded-lg font-medium transition-colors shadow-none"
-                        >
-                          <Camera className="w-5 h-5 mr-2" />
-                          Capturer
-                        </Button>
-                      )}
+                    <span aria-hidden="true" className="font-medium text-slate-700">
+                      Prendre une photo
+                    </span>
+                  </div>
+                  <div className="relative flex flex-col items-center justify-center gap-4 rounded-lg border border-slate-100 bg-slate-50 p-5 transition-colors hover:border-emerald-500 hover:bg-emerald-50 focus-within:ring-2 focus-within:ring-primary">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      aria-label="Importer / Galerie"
+                      disabled={isProcessingImage}
+                      className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
+                      onClick={() => { persistDraft(); setError(null); }}
+                      onChange={handleFileUpload}
+                    />
+                    <div aria-hidden="true" className="flex size-12 items-center justify-center rounded-lg bg-primary/5">
+                      <ImageIcon className="size-8 text-primary" />
                     </div>
-                  )}
-                </>
+                    <span aria-hidden="true" className="font-medium text-slate-700">
+                      Importer / Galerie
+                    </span>
+                  </div>
+                </div>
               )}
 
               {rawPhoto && rawPhotoUrl && mode === "crop" && (
@@ -2298,7 +2163,6 @@ export default function InscriptionForm({
                   setZoom(1);
                   setCroppedAreaPixels(null);
                   setMode("choice");
-                  setCameraError(false);
                   setL1Data({ baccNum: "", baccYear: "" });
                   setOthersData({ inscriptionNum: "" });
                   setReenrollmentData(null);

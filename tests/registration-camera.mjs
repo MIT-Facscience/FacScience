@@ -5,7 +5,7 @@ const origin = process.env.PUBLIC_TEST_URL || 'http://localhost:5173';
 assert(['localhost', '127.0.0.1'].includes(new URL(origin).hostname), 'Use a local frontend');
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_EXECUTABLE || undefined,
-  args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+  args: ['--no-sandbox'],
 });
 const draftKey = 'facsciences:inscription:v1';
 const normalSettings = { idAnnee: 8, anneeUniversitaire: '2026-2027', routes: [{ path: '/admission/inscription', enabled: true }] };
@@ -42,16 +42,17 @@ async function fixture(options = {}) {
   });
   await page.addInitScript(({ storageDisabled, imagesDisabled, blockWorkers, stalledWorker, cameraDenied, monitorImages, noDecoder, noBitmap, memoryFailure, decodeFailure }) => {
     localStorage.setItem('i18nextLng', 'fr');
-    window.cameraTracks = [];
     window.cameraCalls = 0;
+    window.nativeCaptureClicks = [];
+    document.addEventListener('click', event => {
+      if (event.target instanceof HTMLInputElement && event.target.type === 'file' && event.target.hasAttribute('capture')) {
+        window.nativeCaptureClicks.push(event.isTrusted);
+      }
+    }, true);
     if (navigator.mediaDevices?.getUserMedia) {
-      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-      navigator.mediaDevices.getUserMedia = async constraints => {
+      navigator.mediaDevices.getUserMedia = async () => {
         window.cameraCalls++;
-        if (cameraDenied) throw new DOMException('Permission refusée', 'NotAllowedError');
-        const stream = await getUserMedia(constraints);
-        window.cameraTracks.push(...stream.getTracks());
-        return stream;
+        throw new DOMException(cameraDenied ? 'Permission refusée' : 'Unexpected inline camera request', 'NotAllowedError');
       };
     }
     if (monitorImages) {
@@ -175,14 +176,18 @@ async function expectPhoto(page) {
   assert.equal(await page.locator('.registration-choice').count(), 0);
 }
 
-async function takePhoto(test, gallery = false) {
+async function takePhoto(test, gallery = false, activation = 'pointer') {
   const { page, file } = test;
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: gallery ? 'Importer / Galerie' : 'Prendre une photo', exact: true }).click();
+  const control = page.getByRole('button', { name: gallery ? 'Importer / Galerie' : 'Prendre une photo', exact: true });
+  if (activation === 'touch') await control.tap();
+  else if (activation === 'keyboard') await control.press('Enter');
+  else await control.click();
   const capture = await chooser;
   assert.equal(await capture.element().getAttribute('capture'), gallery ? null : 'user');
   if (!gallery) {
-    assert.equal(await page.evaluate(() => window.cameraCalls), 0, 'Mobile capture opens the native camera even on HTTPS with getUserMedia available');
+    assert.equal(await page.evaluate(() => window.nativeCaptureClicks.at(-1)), true, 'A trusted user gesture activates the real native input directly');
+    assert.equal(await page.evaluate(() => window.cameraCalls), 0, 'Capture requests the native camera even on HTTPS with getUserMedia available');
     assert.equal(await page.locator('video').count(), 0);
   }
   await page.evaluate(() => {
@@ -220,6 +225,8 @@ async function imageSaved(page, field) {
 
 async function done(test, label) {
   assert.deepEqual(test.errors, []);
+  assert.equal(await test.page.evaluate(() => window.cameraCalls), 0, 'Registration must never open an inline camera');
+  assert.equal(await test.page.locator('video').count(), 0);
   await test.page.close();
   console.log('PASS ' + (++passed) + ': ' + label);
 }
@@ -313,18 +320,13 @@ try {
   await acceptPhoto(metadata);
   await done(metadata, '200 MP dimensions are read beyond 360 KB of metadata without a full-resolution fallback');
 
-  const noScaledDecoder = await fixture({ file: hugeFile, noDecoder: true, blockWorkers: true, monitorImages: true });
+  const noScaledDecoder = await fixture({ noDecoder: true, blockWorkers: true, monitorImages: true });
   await noScaledDecoder.page.locator('input[type=file][capture]').setInputFiles(hugeFile);
   await noScaledDecoder.page.getByRole('alert').filter({ hasText: 'Cette photo est trop grande' }).waitFor();
   assert.equal((await noScaledDecoder.page.evaluate(() => window.imageResources)).bitmaps.length, 0, 'Never fully decode 200 MP when reduced decoding is unavailable');
-  await noScaledDecoder.page.getByRole('button', { name: 'Utiliser la caméra intégrée', exact: true }).click();
-  await noScaledDecoder.page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0);
-  await noScaledDecoder.page.getByRole('button', { name: 'Capturer', exact: true }).click();
-  await noScaledDecoder.page.locator('.reactEasyCrop_CropArea').waitFor();
-  await noScaledDecoder.page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.includes('Valider la photo') && !button.disabled));
+  await takePhoto(noScaledDecoder, false, 'touch');
   await acceptPhoto(noScaledDecoder);
-  assert(await noScaledDecoder.page.evaluate(() => window.cameraTracks.every(track => track.readyState === 'ended')));
-  await done(noScaledDecoder, 'older mobile browsers can take a bounded camera photo instead of allocating 200 MP');
+  await done(noScaledDecoder, 'older mobile browsers can retry native capture at standard resolution without allocating 200 MP');
 
   const stalled = await fixture({ stalledWorker: true });
   await stalled.page.locator('input[type=file][capture]').setInputFiles(stalled.file);
@@ -341,8 +343,7 @@ try {
     await cancelled.page.getByRole('button', { name: 'Prendre une photo', exact: true }).click();
     await (await chooser).setFiles([]);
     await expectPhoto(cancelled.page);
-    await cancelled.page.getByRole('button', { name: 'Utiliser la caméra intégrée', exact: true }).waitFor();
-    await takePhoto(cancelled);
+    await takePhoto(cancelled, false, 'touch');
     await acceptPhoto(cancelled);
     await done(cancelled, 'native camera cancellation permits retry in ' + (landscape ? 'landscape' : 'portrait'));
   }
@@ -354,13 +355,9 @@ try {
   await noFile.page.reload();
   await expectPhoto(noFile.page);
   assert.equal(await noFile.page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).values.referenceAdmin, draftKey), 'ADMIN-CAMERA');
-  await noFile.page.getByRole('button', { name: 'Utiliser la caméra intégrée', exact: true }).click();
-  await noFile.page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0);
-  await noFile.page.getByRole('button', { name: 'Capturer', exact: true }).click();
-  await noFile.page.locator('.reactEasyCrop_CropArea').waitFor();
-  await noFile.page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.includes('Valider la photo') && !button.disabled));
+  await takePhoto(noFile, false, 'touch');
   await acceptPhoto(noFile);
-  await done(noFile, 'native camera returning no file or reloading still permits the lightweight camera without losing references');
+  await done(noFile, 'native camera remains directly usable after cancellation and reload without losing references');
 
   const largeFile = await cameraFile(8000, 6000);
   const large = await fixture({ file: largeFile, blockWorkers: true, monitorImages: true });
@@ -461,38 +458,24 @@ try {
   await acceptPhoto(legacy);
   await done(legacy, 'older browsers keep the canvas fallback and drafts from the previous photo format still restore');
 
-  const inline = await fixture({ desktop: true });
-  let inlineChoosers = 0;
-  inline.page.on('filechooser', () => inlineChoosers++);
-  await inline.page.getByRole('button', { name: 'Prendre une photo', exact: true }).click();
-  await inline.page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0);
-  await inline.page.getByRole('button', { name: 'Capturer', exact: true }).click();
-  await inline.page.locator('.reactEasyCrop_CropArea').waitFor();
-  assert.equal(inlineChoosers, 0, 'Keep the browser in the foreground during camera capture');
-  assert(await inline.page.evaluate(() => window.cameraTracks.length > 0 && window.cameraTracks.every(track => track.readyState === 'ended')), 'Release the camera stream before cropping');
-  await acceptPhoto(inline);
-  await done(inline, 'desktop camera works inside the page and releases its stream before cropping');
+  const desktop = await fixture({ desktop: true });
+  await takePhoto(desktop);
+  await acceptPhoto(desktop);
+  await done(desktop, 'desktop layout keeps the native capture control without user-agent heuristics');
 
-  const closeCamera = await fixture({ desktop: true });
-  await closeCamera.page.getByRole('button', { name: 'Prendre une photo', exact: true }).click();
-  await closeCamera.page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0);
-  await closeCamera.page.getByRole('button', { name: 'Paiement', exact: true }).click();
-  await closeCamera.page.getByLabel('Droit administratif', { exact: true }).waitFor();
-  assert(await closeCamera.page.evaluate(() => window.cameraTracks.length > 0 && window.cameraTracks.every(track => track.readyState === 'ended')), 'Leaving the photo step must stop the camera');
-  await done(closeCamera, 'leaving the photo step releases the live desktop camera');
+  const oldHistory = await fixture({ desktop: true });
+  await oldHistory.page.evaluate(() => {
+    window.dispatchEvent(new PopStateEvent('popstate', { state: { ...history.state, step: 'photo-capture', mode: 'camera', flow: 'l1', formStep: 0 } }));
+  });
+  await expectPhoto(oldHistory.page);
+  await takePhoto(oldHistory);
+  await acceptPhoto(oldHistory);
+  await done(oldHistory, 'old webcam history entries return to native capture');
 
   const denied = await fixture({ desktop: true, cameraDenied: true });
-  await denied.page.getByRole('button', { name: 'Prendre une photo', exact: true }).click();
-  await denied.page.getByText('Caméra inaccessible', { exact: true }).waitFor();
-  const fallbackChooser = denied.page.waitForEvent('filechooser');
-  await denied.page.getByRole('button', { name: 'Utiliser l’appareil photo', exact: true }).click();
-  const fallback = await fallbackChooser;
-  assert.equal(await fallback.element().getAttribute('capture'), 'user');
-  await fallback.setFiles(denied.file);
-  await denied.page.locator('.reactEasyCrop_CropArea').waitFor();
-  await denied.page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.includes('Valider la photo') && !button.disabled));
+  await takePhoto(denied, false, 'keyboard');
   await acceptPhoto(denied);
-  await done(denied, 'native camera remains available when the inline camera is denied');
+  await done(denied, 'native capture supports keyboard activation and never requests browser webcam permission');
 
   const noLateScripts = await fixture({ blockPhotoScripts: true });
   await takePhoto(noLateScripts);

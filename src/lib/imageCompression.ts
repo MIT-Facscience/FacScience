@@ -123,7 +123,7 @@ function compressInWorker(file: Blob, options: ImageCompressionOptions): Promise
       };
       timeout = setTimeout(() => {
         stop();
-        reject(new Error("La préparation de la photo a été interrompue. Réessayez avec une autre photo ou la caméra intégrée."));
+        reject(new Error("La préparation de la photo a été interrompue. Reprenez une photo ou choisissez-en une dans la galerie."));
       }, 45_000);
       activeWorker.postMessage({ id: 1, file, options } satisfies ImageCompressionRequest);
     } catch {

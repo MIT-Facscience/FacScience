@@ -107,7 +107,7 @@ export function isImageMemoryError(error: unknown): boolean {
 }
 
 export const IMAGE_MEMORY_ERROR = "Mémoire insuffisante pour cette photo. Fermez les autres onglets ou choisissez une photo moins volumineuse.";
-export const IMAGE_TOO_LARGE_ERROR = "Cette photo est trop grande pour ce navigateur. Utilisez la caméra intégrée ou choisissez une résolution standard.";
+export const IMAGE_TOO_LARGE_ERROR = "Cette photo est trop grande pour ce navigateur. Choisissez une résolution standard, par exemple 12 Mpx, puis reprenez la photo.";
 
 // A normal 12 MP camera file remains usable in older browsers. Larger files
 // require a decoder that can reduce JPEG pixels before allocating the frame.
