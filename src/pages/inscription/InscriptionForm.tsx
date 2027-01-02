@@ -186,9 +186,11 @@ export default function InscriptionForm({
   const [mode, setMode] = useState<"choice" | "camera" | "crop">("choice");
 
   const [cameraError, setCameraError] = useState<boolean | string>(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [nativeCameraAttempted, setNativeCameraAttempted] = useState(initialDraft?.step === "photo-capture");
   const webcamRef = React.useRef<Webcam>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
-  const cameraInputRef = React.useRef<HTMLInputElement>(null); // New ref for camera
+  const cameraInputRef = React.useRef<HTMLInputElement>(null);
 
   const isMobile = useIsMobile();
 
@@ -775,7 +777,19 @@ export default function InscriptionForm({
 
   const triggerNativeCamera = () => {
     persistDraft();
+    setError(null);
+    // Some Android camera apps return no file after a memory interruption.
+    // Keep the lighter, in-page option accessible even without a JS error.
+    setNativeCameraAttempted(true);
     cameraInputRef.current?.click();
+  };
+
+  const openInlineCamera = () => {
+    persistDraft();
+    setError(null);
+    setCameraError(false);
+    setCameraReady(false);
+    setMode("camera");
   };
 
   const triggerFileUpload = (onFileRead: (result: string) => void) => {
@@ -1374,10 +1388,9 @@ export default function InscriptionForm({
                       <button
                         disabled={isProcessingImage}
                         onClick={() => {
-                          persistDraft();
-                          setCameraError(false);
-                          if (isMobile && (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)) triggerNativeCamera();
-                          else setMode("camera");
+                          const phone = isMobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+                          if (phone || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia) triggerNativeCamera();
+                          else openInlineCamera();
                         }}
                         className="flex flex-col items-center justify-center p-5 rounded-lg border border-slate-100 bg-slate-50 hover:border-primary hover:bg-primary/5 transition-colors gap-4 group"
                       >
@@ -1401,6 +1414,11 @@ export default function InscriptionForm({
                           Importer / Galerie
                         </span>
                       </button>
+                      {(error || nativeCameraAttempted) && window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === "function" && (
+                        <Button onClick={openInlineCamera} variant="outline" className="sm:col-span-2">
+                          Utiliser la caméra intégrée
+                        </Button>
+                      )}
                     </div>
                   )}
 
@@ -1417,6 +1435,7 @@ export default function InscriptionForm({
                               height: { ideal: 1440, max: 2560 },
                             }}
                             onUserMediaError={(err) => {
+                              setCameraReady(false);
                               const errorMessage =
                                 typeof err === "string"
                                   ? err
@@ -1425,6 +1444,7 @@ export default function InscriptionForm({
                                     "Erreur inconnue";
                               setCameraError(errorMessage);
                             }}
+                            onCanPlay={() => setCameraReady(true)}
                             className="w-full h-full object-cover"
                           />
                         ) : (
@@ -1448,7 +1468,7 @@ export default function InscriptionForm({
                       ) : (
                         <Button
                           onClick={capture}
-                          disabled={isProcessingImage}
+                          disabled={isProcessingImage || !cameraReady}
                           className="w-full max-w-xs bg-primary hover:bg-primary/90 text-white h-11 rounded-lg font-medium transition-colors shadow-none"
                         >
                           <Camera className="w-5 h-5 mr-2" />
@@ -1832,7 +1852,7 @@ export default function InscriptionForm({
             </Button>
 
             {error && (
-              <div className="mt-4 p-3 bg-red-50 border border-red-100 rounded-lg flex items-start gap-3 text-red-600 text-xs">
+              <div role="alert" className="mt-4 p-3 bg-red-50 border border-red-100 rounded-lg flex items-start gap-3 text-red-600 text-xs">
                 <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                 <p>{error}</p>
               </div>
@@ -2142,7 +2162,7 @@ export default function InscriptionForm({
 
                   <div className="flex gap-4 pt-4 flex-col">
                     {error && (
-                      <div className="p-3 bg-red-50 border border-red-100 rounded-lg flex items-start gap-3 text-red-600 text-xs mb-2">
+                      <div role="alert" className="p-3 bg-red-50 border border-red-100 rounded-lg flex items-start gap-3 text-red-600 text-xs mb-2">
                         <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                         <p>{error}</p>
                       </div>

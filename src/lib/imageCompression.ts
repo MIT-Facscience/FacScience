@@ -98,26 +98,36 @@ let workerUnavailable = false;
 function compressInWorker(file: Blob, options: ImageCompressionOptions): Promise<Blob | null> {
   return new Promise((resolve, reject) => {
     let worker: Worker | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      clearTimeout(timeout);
+      worker?.terminate();
+    };
     try {
       // Inline code also works after a phone loses connectivity. Terminating each
       // finished worker releases the decoder heap before cropping starts.
       worker = new ImageCompressionWorker();
       const activeWorker = worker;
       activeWorker.onmessage = ({ data }: MessageEvent<ImageCompressionResponse>) => {
-        activeWorker.terminate();
+        stop();
         if (data.blob) resolve(data.blob);
         else if (data.unsupported) resolve(null);
         else reject(new Error(data.error || "Image illisible. Choisissez une autre image JPEG, PNG ou WebP."));
       };
       activeWorker.onerror = event => {
         event.preventDefault();
-        activeWorker.terminate();
+        stop();
         workerUnavailable = true;
+        if (isImageMemoryError(new Error(event.message))) { reject(new Error(IMAGE_MEMORY_ERROR)); return; }
         resolve(null);
       };
+      timeout = setTimeout(() => {
+        stop();
+        reject(new Error("La préparation de la photo a été interrompue. Réessayez avec une autre photo ou la caméra intégrée."));
+      }, 45_000);
       activeWorker.postMessage({ id: 1, file, options } satisfies ImageCompressionRequest);
     } catch {
-      worker?.terminate();
+      stop();
       workerUnavailable = true;
       resolve(null);
     }

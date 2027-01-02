@@ -1,5 +1,5 @@
-// Inspect compressed headers before decoding a camera image. A 48 MP JPEG must
-// not first become a 192 MB pixel buffer just to produce a student-card photo.
+// Read dimensions before decoding: a 200 MP JPEG must not become an 800 MB
+// pixel buffer just to produce a student-card photo.
 interface ImageSize { width: number; height: number; rotated: boolean; type: string }
 interface DecodedImage {
   source: CanvasImageSource;
@@ -42,25 +42,43 @@ function exifRotated(view: DataView, start: number, end: number): boolean {
 
 async function imageSize(file: Blob): Promise<ImageSize | null> {
   // No base64 conversion or full-file read, including for large phone pictures.
-  const view = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+  const view = new DataView(await file.slice(0, 64 * 1024).arrayBuffer());
   if (view.byteLength < 12) return null;
   if (view.getUint16(0) === 0xffd8) {
     let offset = 2;
     let rotated = false;
-    while (offset + 4 <= view.byteLength) {
-      if (view.getUint8(offset) !== 0xff) return null;
-      const marker = view.getUint8(offset + 1);
+    let window = view;
+    let windowStart = 0;
+    const read = async (start: number, length: number) => {
+      if (start < windowStart || start + length > windowStart + window.byteLength) {
+        windowStart = start;
+        window = new DataView(await file.slice(start, start + Math.max(64 * 1024, length)).arrayBuffer());
+      }
+      return new DataView(window.buffer, window.byteOffset + start - windowStart, length);
+    };
+    // Skip large EXIF/ICC metadata without decoding the image or retaining it.
+    // Bound the work for malformed files with an excessive number of segments.
+    for (let segments = 0; segments < 1024 && offset + 4 <= file.size; segments++) {
+      const header = await read(offset, 4);
+      if (header.getUint8(0) !== 0xff) return null;
+      const marker = header.getUint8(1);
       if (marker === 0xff) { offset++; continue; }
       if (marker === 0xda || marker === 0xd9) break;
-      const length = view.getUint16(offset + 2);
-      if (length < 2 || offset + 2 + length > view.byteLength) break;
-      if (marker === 0xe1) rotated ||= exifRotated(view, offset + 4, offset + 2 + length);
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { offset += 2; continue; }
+      const length = header.getUint16(2);
+      if (length < 2 || offset + 2 + length > file.size) break;
+      if (marker === 0xe1) {
+        const exif = await read(offset + 4, length - 2);
+        rotated ||= exifRotated(exif, 0, exif.byteLength);
+      }
       if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
         if (length < 8) return null;
-        return { width: view.getUint16(offset + 7), height: view.getUint16(offset + 5), rotated, type: "image/jpeg" };
+        const frame = await read(offset + 4, 5);
+        return { width: frame.getUint16(3), height: frame.getUint16(1), rotated, type: "image/jpeg" };
       }
       offset += 2 + length;
     }
+    throw new Error("Image illisible. Choisissez une autre image JPEG, PNG ou WebP.");
   }
   if (view.byteLength >= 24 && view.getUint32(0) === 0x89504e47 && view.getUint32(4) === 0x0d0a1a0a) {
     return { width: view.getUint32(16), height: view.getUint32(20), rotated: false, type: "image/png" };
@@ -89,10 +107,17 @@ export function isImageMemoryError(error: unknown): boolean {
 }
 
 export const IMAGE_MEMORY_ERROR = "Mémoire insuffisante pour cette photo. Fermez les autres onglets ou choisissez une photo moins volumineuse.";
+export const IMAGE_TOO_LARGE_ERROR = "Cette photo est trop grande pour ce navigateur. Utilisez la caméra intégrée ou choisissez une résolution standard.";
+
+// A normal 12 MP camera file remains usable in older browsers. Larger files
+// require a decoder that can reduce JPEG pixels before allocating the frame.
+const MAX_FULL_DECODE_PIXELS = 16_000_000;
 
 export async function decodeImage(file: Blob, maxDimension: number): Promise<DecodedImage | null> {
   const size = await imageSize(file);
   if (!size?.width || !size.height) return null;
+  const requiresScaledDecode = size.width * size.height > MAX_FULL_DECODE_PIXELS;
+  if (requiresScaledDecode && size.type !== "image/jpeg") throw new Error(IMAGE_TOO_LARGE_ERROR);
   const scale = Math.min(1, maxDimension / Math.max(size.width, size.height));
   const width = Math.max(1, Math.round(size.width * scale));
   const height = Math.max(1, Math.round(size.height * scale));
@@ -112,6 +137,9 @@ export async function decodeImage(file: Blob, maxDimension: number): Promise<Dec
       if (!(error instanceof Error && ["NotSupportedError", "TypeError"].includes(error.name))) throw error;
     }
   }
+  // Bitmap resizing and <img> may decode all source pixels first. Never use
+  // these fallbacks for a 48/200 MP file on a phone without scaled decoding.
+  if (requiresScaledDecode) throw new Error(IMAGE_TOO_LARGE_ERROR);
   if (typeof createImageBitmap !== "function") return null;
   try {
     const image = await createImageBitmap(file, {

@@ -1,5 +1,5 @@
 import type { ImageCompressionRequest, ImageCompressionResponse } from "./imageCompression";
-import { decodeImage, IMAGE_MEMORY_ERROR, isImageMemoryError } from "./imageDecode";
+import { decodeImage, IMAGE_MEMORY_ERROR, IMAGE_TOO_LARGE_ERROR, isImageMemoryError } from "./imageDecode";
 
 self.onmessage = async ({ data }: MessageEvent<ImageCompressionRequest>) => {
   let image: Awaited<ReturnType<typeof decodeImage>> = null;
@@ -31,6 +31,7 @@ self.onmessage = async ({ data }: MessageEvent<ImageCompressionRequest>) => {
     self.postMessage({ id: data.id, blob } satisfies ImageCompressionResponse);
   } catch (error) {
     self.postMessage({ id: data.id, error: isImageMemoryError(error) ? IMAGE_MEMORY_ERROR
+      : error instanceof Error && error.message === IMAGE_TOO_LARGE_ERROR ? IMAGE_TOO_LARGE_ERROR
       : "Image illisible. Choisissez une autre image JPEG, PNG ou WebP." } satisfies ImageCompressionResponse);
   } finally {
     image?.close();

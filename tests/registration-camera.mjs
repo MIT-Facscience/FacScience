@@ -14,12 +14,17 @@ const person = { nomPrenom: 'TEST Caméra', sexe: 'F', dateNaissance: '2005-06-1
 let passed = 0;
 
 async function fixture(options = {}) {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await browser.newPage({
+    viewport: options.desktop ? { width: 1280, height: 900 } : options.landscape ? { width: 844, height: 390 } : { width: 390, height: 844 },
+    isMobile: !options.desktop, hasTouch: !options.desktop,
+    ...(options.landscape ? { userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/132.0.0.0 Mobile Safari/537.36' } : {}),
+  });
   const errors = [];
   let settings = structuredClone(normalSettings);
   let failSettings = false;
   let settingsCalls = 0;
   let submission;
+  let submissions = 0;
   let verificationCalls = 0;
   let blockPhotoScripts = false;
   let lateScripts = 0;
@@ -35,13 +40,14 @@ async function fixture(options = {}) {
     }
     return route.continue();
   });
-  await page.addInitScript(({ storageDisabled, imagesDisabled, blockWorkers, inlineCamera, cameraDenied, monitorImages, noDecoder, noBitmap, memoryFailure, decodeFailure }) => {
+  await page.addInitScript(({ storageDisabled, imagesDisabled, blockWorkers, stalledWorker, cameraDenied, monitorImages, noDecoder, noBitmap, memoryFailure, decodeFailure }) => {
     localStorage.setItem('i18nextLng', 'fr');
-    if (!inlineCamera) Object.defineProperty(window, 'isSecureContext', { value: false });
-    else {
-      window.cameraTracks = [];
+    window.cameraTracks = [];
+    window.cameraCalls = 0;
+    if (navigator.mediaDevices?.getUserMedia) {
       const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = async constraints => {
+        window.cameraCalls++;
         if (cameraDenied) throw new DOMException('Permission refusée', 'NotAllowedError');
         const stream = await getUserMedia(constraints);
         window.cameraTracks.push(...stream.getTracks());
@@ -49,7 +55,7 @@ async function fixture(options = {}) {
       };
     }
     if (monitorImages) {
-      window.imageResources = { decodes: [], closedFrames: 0, closedDecoders: 0, bitmaps: [], revokedUrls: [] };
+      window.imageResources = { decodes: [], frames: [], closedFrames: 0, closedDecoders: 0, bitmaps: [], revokedUrls: [] };
       window.workerResources = { created: 0, terminated: 0 };
       if (!blockWorkers) {
         const NativeWorker = window.Worker;
@@ -70,6 +76,7 @@ async function fixture(options = {}) {
           if (window.simulateImageMemoryFailure) throw new RangeError('Out of memory');
           if (window.simulateImageDecodeFailure) throw new DOMException('Failed to decode frame', 'EncodingError');
           const result = await decode(...args);
+          window.imageResources.frames.push({ width: result.image.displayWidth, height: result.image.displayHeight });
           const closeFrame = result.image.close.bind(result.image);
           result.image.close = () => { window.imageResources.closedFrames++; closeFrame(); };
           return result;
@@ -98,6 +105,17 @@ async function fixture(options = {}) {
         }
       };
     }
+    if (stalledWorker) {
+      window.useStalledWorker = true;
+      const NativeWorker = window.Worker;
+      window.Worker = function(...args) {
+        if (!window.useStalledWorker) return new NativeWorker(...args);
+        window.stalledWorkerTerminated = false;
+        return { postMessage() {}, terminate() { window.stalledWorkerTerminated = true; } };
+      };
+      const setTimeout = window.setTimeout.bind(window);
+      window.setTimeout = (callback, delay, ...args) => setTimeout(callback, delay === 45_000 && window.useStalledWorker ? 100 : delay, ...args);
+    }
   }, Object.fromEntries(Object.entries(options).filter(([key]) => key !== 'file')));
   await page.route('**/api/Settings/public-routes', route => {
     settingsCalls++;
@@ -110,7 +128,9 @@ async function fixture(options = {}) {
       ? { status: 404, body: 'Absent' } : { json: { portals: [portal], studentInfo: person } });
   });
   await page.route(/\/api\/inscription\/create(?:-reinscription)?$/, route => {
+    submissions++;
     submission = route.request().postDataJSON();
+    if (options.failSubmissionOnce && submissions === 1) return route.fulfill({ status: 503, body: 'Connexion interrompue. Réessayez.' });
     return route.fulfill({ json: { numInscription: 'TEST-CAMERA', nom: submission.nom, prenom: submission.prenom, nomPortail: portal.nomPortail, niveau: options.renewal ? 'L2' : 'L1' } });
   });
   await page.goto(origin + '/admission/inscription');
@@ -146,7 +166,7 @@ async function fixture(options = {}) {
     settings: value => { settings = value; },
     failure: value => { failSettings = value; },
     lateScripts: () => lateScripts, navigations: () => navigations,
-    settingsCalls: () => settingsCalls, verificationCalls: () => verificationCalls, submission: () => submission };
+    settingsCalls: () => settingsCalls, verificationCalls: () => verificationCalls, submission: () => submission, submissions: () => submissions };
 }
 
 async function expectPhoto(page) {
@@ -161,6 +181,10 @@ async function takePhoto(test, gallery = false) {
   await page.getByRole('button', { name: gallery ? 'Importer / Galerie' : 'Prendre une photo', exact: true }).click();
   const capture = await chooser;
   assert.equal(await capture.element().getAttribute('capture'), gallery ? null : 'user');
+  if (!gallery) {
+    assert.equal(await page.evaluate(() => window.cameraCalls), 0, 'Mobile capture opens the native camera even on HTTPS with getUserMedia available');
+    assert.equal(await page.locator('video').count(), 0);
+  }
   await page.evaluate(() => {
     document.dispatchEvent(new Event('visibilitychange'));
     window.dispatchEvent(new Event('focus'));
@@ -230,7 +254,114 @@ async function cameraFile(width, height, orientation = 1) {
   return { name: 'phone-' + width + '-' + orientation + '.jpg', mimeType: 'image/jpeg', buffer };
 }
 
+function highResolutionJpeg(width, height, largeMetadata = false) {
+  // A real, baseline 4:2:0 JPEG: every DCT block is neutral grey. Encode the
+  // blocks directly so creating this 200 MP fixture never allocates a huge
+  // RGBA canvas in the form's renderer (or the test runner).
+  const segment = (marker, data) => Buffer.concat([
+    Buffer.from([0xff, marker, (data.length + 2) >> 8, (data.length + 2) & 255]), Buffer.from(data),
+  ]);
+  const blocks = Math.ceil(width / 16) * Math.ceil(height / 16) * 6;
+  const scan = Buffer.alloc(Math.ceil(blocks * 2 / 8)); // DC difference 0, then AC end-of-block.
+  const remainder = blocks * 2 % 8;
+  if (remainder) scan[scan.length - 1] = (1 << (8 - remainder)) - 1;
+  const metadata = largeMetadata ? Array.from({ length: 6 }, () => segment(0xef, Buffer.alloc(60_000))) : [];
+  return { name: 'phone-200mp.jpg', mimeType: 'image/jpeg', buffer: Buffer.concat([
+    Buffer.from([0xff, 0xd8]), ...metadata,
+    segment(0xdb, [0, ...Array(64).fill(16)]),
+    segment(0xc0, [8, height >> 8, height & 255, width >> 8, width & 255, 3, 1, 0x22, 0, 2, 0x11, 0, 3, 0x11, 0]),
+    segment(0xc4, [0, 1, ...Array(15).fill(0), 0, 0x10, 1, ...Array(15).fill(0), 0]),
+    segment(0xda, [3, 1, 0, 2, 0, 3, 0, 0, 63, 0]), scan, Buffer.from([0xff, 0xd9]),
+  ]) };
+}
+
 try {
+  const hugeFile = highResolutionJpeg(16_000, 12_500);
+  for (const blockWorkers of [false, true]) {
+    const huge = await fixture({ file: hugeFile, blockWorkers, monitorImages: true });
+    await takePhoto(huge);
+    if (blockWorkers) {
+      const resources = await huge.page.evaluate(() => window.imageResources);
+      assert.equal(resources.decodes.length, 1);
+      assert(resources.decodes[0].width <= 2560 && resources.decodes[0].height <= 2560);
+      assert(resources.frames[0].width <= 2560 && resources.frames[0].height <= 2560, 'The decoded frame itself is reduced');
+      assert.equal(resources.closedFrames, 1);
+      assert.equal(resources.closedDecoders, 1);
+      assert.equal(resources.bitmaps.length, 0);
+    } else {
+      const workers = await huge.page.evaluate(() => window.workerResources);
+      assert(workers.created > 0 && workers.created === workers.terminated);
+    }
+    await acceptPhoto(huge);
+    await imageSaved(huge.page, 'photo');
+    const size = await huge.page.evaluate(async key => {
+      const db = await new Promise(resolve => { const request = indexedDB.open('facsciences-inscription', 1); request.onsuccess = () => resolve(request.result); });
+      try {
+        const draft = JSON.parse(sessionStorage.getItem(key));
+        const record = await new Promise(resolve => { const request = db.transaction('images').objectStore('images').get(draft.id); request.onsuccess = () => resolve(request.result); });
+        const image = new Image(); image.src = record.images.photo; await image.decode();
+        return { width: image.naturalWidth, height: image.naturalHeight };
+      } finally { db.close(); }
+    }, draftKey);
+    assert.deepEqual(size, { width: 1440, height: 1440 });
+    await done(huge, 'native 200 MP camera file produces a 1440px portrait with ' + (blockWorkers ? 'scaled main-thread decoding' : 'a released worker'));
+  }
+
+  const metadata = await fixture({ file: highResolutionJpeg(16_000, 12_500, true), blockWorkers: true, monitorImages: true });
+  await takePhoto(metadata);
+  assert.equal((await metadata.page.evaluate(() => window.imageResources)).decodes.length, 1);
+  await acceptPhoto(metadata);
+  await done(metadata, '200 MP dimensions are read beyond 360 KB of metadata without a full-resolution fallback');
+
+  const noScaledDecoder = await fixture({ file: hugeFile, noDecoder: true, blockWorkers: true, monitorImages: true });
+  await noScaledDecoder.page.locator('input[type=file][capture]').setInputFiles(hugeFile);
+  await noScaledDecoder.page.getByRole('alert').filter({ hasText: 'Cette photo est trop grande' }).waitFor();
+  assert.equal((await noScaledDecoder.page.evaluate(() => window.imageResources)).bitmaps.length, 0, 'Never fully decode 200 MP when reduced decoding is unavailable');
+  await noScaledDecoder.page.getByRole('button', { name: 'Utiliser la caméra intégrée', exact: true }).click();
+  await noScaledDecoder.page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0);
+  await noScaledDecoder.page.getByRole('button', { name: 'Capturer', exact: true }).click();
+  await noScaledDecoder.page.locator('.reactEasyCrop_CropArea').waitFor();
+  await noScaledDecoder.page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.includes('Valider la photo') && !button.disabled));
+  await acceptPhoto(noScaledDecoder);
+  assert(await noScaledDecoder.page.evaluate(() => window.cameraTracks.every(track => track.readyState === 'ended')));
+  await done(noScaledDecoder, 'older mobile browsers can take a bounded camera photo instead of allocating 200 MP');
+
+  const stalled = await fixture({ stalledWorker: true });
+  await stalled.page.locator('input[type=file][capture]').setInputFiles(stalled.file);
+  await stalled.page.getByRole('alert').filter({ hasText: 'La préparation de la photo a été interrompue' }).waitFor();
+  assert(await stalled.page.evaluate(() => window.stalledWorkerTerminated));
+  await stalled.page.evaluate(() => { window.useStalledWorker = false; });
+  await takePhoto(stalled);
+  await acceptPhoto(stalled);
+  await done(stalled, 'an interrupted processing worker cannot leave registration permanently busy');
+
+  for (const landscape of [false, true]) {
+    const cancelled = await fixture({ landscape });
+    const chooser = cancelled.page.waitForEvent('filechooser');
+    await cancelled.page.getByRole('button', { name: 'Prendre une photo', exact: true }).click();
+    await (await chooser).setFiles([]);
+    await expectPhoto(cancelled.page);
+    await cancelled.page.getByRole('button', { name: 'Utiliser la caméra intégrée', exact: true }).waitFor();
+    await takePhoto(cancelled);
+    await acceptPhoto(cancelled);
+    await done(cancelled, 'native camera cancellation permits retry in ' + (landscape ? 'landscape' : 'portrait'));
+  }
+
+  const noFile = await fixture();
+  const noFileChooser = noFile.page.waitForEvent('filechooser');
+  await noFile.page.getByRole('button', { name: 'Prendre une photo', exact: true }).click();
+  await (await noFileChooser).setFiles([]);
+  await noFile.page.reload();
+  await expectPhoto(noFile.page);
+  assert.equal(await noFile.page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).values.referenceAdmin, draftKey), 'ADMIN-CAMERA');
+  await noFile.page.getByRole('button', { name: 'Utiliser la caméra intégrée', exact: true }).click();
+  await noFile.page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0);
+  await noFile.page.getByRole('button', { name: 'Capturer', exact: true }).click();
+  await noFile.page.locator('.reactEasyCrop_CropArea').waitFor();
+  await noFile.page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.includes('Valider la photo') && !button.disabled));
+  await acceptPhoto(noFile);
+  await done(noFile, 'native camera returning no file or reloading still permits the lightweight camera without losing references');
+
   const largeFile = await cameraFile(8000, 6000);
   const large = await fixture({ file: largeFile, blockWorkers: true, monitorImages: true });
   await takePhoto(large, true);
@@ -330,7 +461,7 @@ try {
   await acceptPhoto(legacy);
   await done(legacy, 'older browsers keep the canvas fallback and drafts from the previous photo format still restore');
 
-  const inline = await fixture({ inlineCamera: true });
+  const inline = await fixture({ desktop: true });
   let inlineChoosers = 0;
   inline.page.on('filechooser', () => inlineChoosers++);
   await inline.page.getByRole('button', { name: 'Prendre une photo', exact: true }).click();
@@ -340,17 +471,17 @@ try {
   assert.equal(inlineChoosers, 0, 'Keep the browser in the foreground during camera capture');
   assert(await inline.page.evaluate(() => window.cameraTracks.length > 0 && window.cameraTracks.every(track => track.readyState === 'ended')), 'Release the camera stream before cropping');
   await acceptPhoto(inline);
-  await done(inline, 'mobile camera works inside the page and releases its stream before cropping');
+  await done(inline, 'desktop camera works inside the page and releases its stream before cropping');
 
-  const closeCamera = await fixture({ inlineCamera: true });
+  const closeCamera = await fixture({ desktop: true });
   await closeCamera.page.getByRole('button', { name: 'Prendre une photo', exact: true }).click();
   await closeCamera.page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0);
   await closeCamera.page.getByRole('button', { name: 'Paiement', exact: true }).click();
   await closeCamera.page.getByLabel('Droit administratif', { exact: true }).waitFor();
   assert(await closeCamera.page.evaluate(() => window.cameraTracks.length > 0 && window.cameraTracks.every(track => track.readyState === 'ended')), 'Leaving the photo step must stop the camera');
-  await done(closeCamera, 'leaving the photo step releases the live mobile camera');
+  await done(closeCamera, 'leaving the photo step releases the live desktop camera');
 
-  const denied = await fixture({ inlineCamera: true, cameraDenied: true });
+  const denied = await fixture({ desktop: true, cameraDenied: true });
   await denied.page.getByRole('button', { name: 'Prendre une photo', exact: true }).click();
   await denied.page.getByText('Caméra inaccessible', { exact: true }).waitFor();
   const fallbackChooser = denied.page.waitForEvent('filechooser');
@@ -390,7 +521,7 @@ try {
   assert.equal(noWorker.navigations(), 1);
   await done(noWorker, 'unavailable worker uses canvas; unreadable photos can be retried without losing the step');
 
-  const full = await fixture({ previousRenewal: true });
+  const full = await fixture({ previousRenewal: true, failSubmissionOnce: true });
   const { page } = full;
   const calls = full.verificationCalls();
   const chooser = page.waitForEvent('filechooser');
@@ -429,7 +560,12 @@ try {
   await page.getByRole('button', { name: 'Continuer', exact: true }).click();
   await page.getByRole('heading', { name: 'Contact', exact: true, level: 2 }).waitFor();
   await page.getByRole('button', { name: "Terminer l'inscription" }).click();
+  await page.getByRole('alert').filter({ hasText: 'Connexion interrompue. Réessayez.' }).waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'Contact', exact: true, level: 2 }).count(), 1);
+  assert.equal(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).values.referenceAdmin, draftKey), 'ADMIN-CAMERA');
+  await page.getByRole('button', { name: "Terminer l'inscription" }).click();
   await page.getByRole('heading', { name: 'Inscription enregistrée', exact: true }).waitFor();
+  assert.equal(full.submissions(), 2, 'The failed submission can be retried without repeating earlier steps');
   const payload = full.submission();
   const photoSize = await page.evaluate(async source => {
     const image = new Image(); image.src = source; await image.decode();
