@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { flushSync } from "react-dom";
 import { Link } from "react-router-dom";
 import { motion, useAnimationControls, useReducedMotion } from "framer-motion";
 import { Fade } from "@/components/animate-ui/primitives/effects/fade";
@@ -21,7 +22,7 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { compressImage, compressImageBlob, PHOTO_SOURCE_OPTIONS } from "@/lib/imageCompression";
 import getCroppedImg from "@/lib/imageUtils";
-import { nativePhotoUrl } from "./native-photo-state";
+import { PhotoCamera } from "./PhotoCamera";
 import { toast } from "sonner";
 import { BACKEND_ADMIN_URL } from "@/lib/api";
 import { useForm } from "react-hook-form";
@@ -136,8 +137,6 @@ export default function InscriptionForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = React.useRef(false);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
-  const [usePhotoPage] = useState(() => navigator.maxTouchPoints > 0 || window.matchMedia("(pointer: coarse)").matches);
-  const [nativePageUnavailable, setNativePageUnavailable] = useState(false);
   const processingImageRef = React.useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [flow, setFlow] = useState<RegistrationFlow | null>(initialFlow);
@@ -184,7 +183,7 @@ export default function InscriptionForm({
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
   const cropImageRef = React.useRef<React.RefObject<HTMLImageElement> | null>(null);
-  const [mode, setMode] = useState<"choice" | "crop">("choice");
+  const [mode, setMode] = useState<"choice" | "camera" | "crop">("choice");
 
   // Form states
   const [l1Data, setL1Data] = useState(initialDraft?.l1Data ?? { baccNum: "", baccYear: "" });
@@ -249,7 +248,7 @@ export default function InscriptionForm({
         // Sync all relevant states
         setStep(s);
         setFormStep(fs);
-        // Old webcam entries and expired crop previews return to native capture.
+        // History never reopens the camera without a new user action.
         setMode("choice");
         setFlow(f);
 
@@ -420,24 +419,6 @@ export default function InscriptionForm({
     hasStoredImages.current = true;
     void saveRegistrationImages(draftId.current, { photo, rawPhoto, cinRectoImage, cinVersoImage, acteNaissanceImage });
   }, [acteNaissanceImage, cinRectoImage, cinVersoImage, isRestoring, photo, rawPhoto, step]);
-
-  const nativeNavigation = React.useRef(false);
-  React.useEffect(() => {
-    if (step !== "photo-capture" || isRestoring || photo || rawPhoto || nativeNavigation.current) return;
-    if (!usePhotoPage || nativePageUnavailable) return;
-    if (!persistDraft()) { setNativePageUnavailable(true); return; }
-    let cancelled = false;
-    // Commit before unloading the application. If storage is blocked, keep the
-    // existing form in memory rather than navigating away and losing its fields.
-    void saveRegistrationImages(draftId.current, { photo, rawPhoto, cinRectoImage, cinVersoImage, acteNaissanceImage }).then(saved => {
-      if (cancelled) return;
-      if (!saved) { setNativePageUnavailable(true); return; }
-      nativeNavigation.current = true;
-      window.dispatchEvent(new Event("facsciences:release-for-camera"));
-      window.location.replace(nativePhotoUrl(draftId.current, academicYear));
-    });
-    return () => { cancelled = true; };
-  }, [academicYear, acteNaissanceImage, cinRectoImage, cinVersoImage, isRestoring, nativePageUnavailable, persistDraft, photo, rawPhoto, step, usePhotoPage]);
 
   const changeReceiptMode = (value: "separate" | "combined") => {
     setReceiptMode(value);
@@ -739,20 +720,39 @@ export default function InscriptionForm({
     setError(null);
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    // Reset input so same file can be selected again
-    e.target.value = "";
-    if (!file) return;
+  const preparePhoto = (source: Blob) => {
+    if (currentStepRef.current !== "photo-capture") return;
+    setCrop({ x: 0, y: 0 });
+    setZoom(1);
+    setCroppedAreaPixels(null);
+    setRawPhoto(source);
+    setMode("crop");
+  };
+
+  const importPhoto = (file: File) => {
+    setMode("choice");
     void processImage(async () => {
       const source = await compressImageBlob(file, PHOTO_SOURCE_OPTIONS);
-      if (currentStepRef.current !== "photo-capture") return;
-      setCrop({ x: 0, y: 0 });
-      setZoom(1);
-      setCroppedAreaPixels(null);
-      setRawPhoto(source);
-      setMode("crop");
+      preparePhoto(source);
     });
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) importPhoto(file);
+  };
+
+  const openPhotoCamera = () => {
+    if (processingImageRef.current) return;
+    persistDraft();
+    setError(null);
+    // Request immersive mode within the original tap. Browsers that decline
+    // fullscreen still display the same camera across the available viewport.
+    flushSync(() => setMode("camera"));
+    try {
+      void document.getElementById("registration-camera")?.requestFullscreen?.({ navigationUI: "hide" }).catch(() => {});
+    } catch { /* Fullscreen is optional; camera access is independent. */ }
   };
 
   const triggerFileUpload = (onFileRead: (result: string) => void) => {
@@ -1328,30 +1328,21 @@ export default function InscriptionForm({
             <div className="flex flex-col items-center justify-center min-h-64">
               {!photo && !rawPhoto && (
                 <div className="grid w-full gap-3 sm:grid-cols-2">
-                  <div className="relative flex flex-col items-center justify-center gap-4 rounded-lg border border-slate-100 bg-slate-50 p-5 transition-colors hover:border-primary hover:bg-primary/5 focus-within:ring-2 focus-within:ring-primary">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="user"
-                      aria-label="Prendre une photo"
-                      disabled={isProcessingImage || (usePhotoPage && !nativePageUnavailable)}
-                      className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
-                      onClick={() => { persistDraft(); setError(null); }}
-                      onChange={handleFileUpload}
-                    />
+                  <button id="registration-camera-trigger" type="button" onClick={openPhotoCamera} disabled={isProcessingImage}
+                    className="relative flex flex-col items-center justify-center gap-4 rounded-lg border border-slate-100 bg-slate-50 p-5 transition-colors hover:border-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-wait disabled:opacity-50">
                     <div aria-hidden="true" className="flex size-12 items-center justify-center rounded-lg bg-primary/10">
                       <Camera className="size-5 text-primary" />
                     </div>
-                    <span aria-hidden="true" className="font-medium text-slate-700">
+                    <span className="font-medium text-slate-700">
                       Prendre une photo
                     </span>
-                  </div>
+                  </button>
                   <div className="relative flex flex-col items-center justify-center gap-4 rounded-lg border border-slate-100 bg-slate-50 p-5 transition-colors hover:border-emerald-500 hover:bg-emerald-50 focus-within:ring-2 focus-within:ring-primary">
                     <input
                       type="file"
                       accept="image/*"
                       aria-label="Importer / Galerie"
-                      disabled={isProcessingImage || (usePhotoPage && !nativePageUnavailable)}
+                      disabled={isProcessingImage}
                       className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
                       onClick={() => { persistDraft(); setError(null); }}
                       onChange={handleFileUpload}
@@ -1448,9 +1439,6 @@ export default function InscriptionForm({
             </div>
             {isProcessingImage && !rawPhoto && (
               <p role="status" className="mt-4 text-center text-sm text-slate-500">Préparation de l’image…</p>
-            )}
-            {usePhotoPage && !nativePageUnavailable && !photo && !rawPhoto && !isProcessingImage && (
-              <p role="status" className="mt-4 text-center text-sm text-slate-500">Préparation de l’appareil photo…</p>
             )}
             {error && <p role="alert" className="mt-4 text-sm text-red-600">{error}</p>}
           </section>
@@ -2254,6 +2242,12 @@ export default function InscriptionForm({
             )}
           </ol>
         </nav>
+      )}
+      {step === "photo-capture" && mode === "camera" && (
+        <PhotoCamera onPhoto={preparePhoto} onImport={importPhoto} onClose={() => {
+          if (window.history.state?.mode === "camera") window.history.back();
+          else setMode("choice");
+        }} />
       )}
     </div>
   );

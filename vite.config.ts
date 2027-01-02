@@ -28,14 +28,6 @@ export default defineConfig(({ mode, command, isPreview }) => {
   ) : {};
 
   return {
-    build: {
-      rollupOptions: {
-        input: {
-          index: path.resolve(__dirname, "index.html"),
-          photo: path.resolve(__dirname, "registration-photo.html"),
-        },
-      },
-    },
     plugins: [react(), tailwindcss(), registrationPreview(env.VITE_BACKEND_ADMIN || "/admin")],
     server: {
       host: "0.0.0.0",
