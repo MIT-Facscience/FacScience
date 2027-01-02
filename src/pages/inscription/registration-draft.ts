@@ -66,7 +66,9 @@ export interface RegistrationDraft {
 
 export interface RegistrationImages {
   photo: string | null;
-  rawPhoto: string | null;
+  // Blob avoids duplicating the camera JPEG as a large base64 string. Keep
+  // strings readable for drafts made before this storage change.
+  rawPhoto: Blob | string | null;
   cinRectoImage: string | null;
   cinVersoImage: string | null;
   acteNaissanceImage: string | null;

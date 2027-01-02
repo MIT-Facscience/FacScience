@@ -20,7 +20,7 @@ import { Loader } from "@/components/ui/loader";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { compressImage, PHOTO_SOURCE_OPTIONS } from "@/lib/imageCompression";
+import { canvasToJpeg, compressImage, compressImageBlob, PHOTO_SOURCE_OPTIONS } from "@/lib/imageCompression";
 import getCroppedImg from "@/lib/imageUtils";
 import { toast } from "sonner";
 import { BACKEND_ADMIN_URL } from "@/lib/api";
@@ -150,9 +150,16 @@ export default function InscriptionForm({
     initialDraft?.selectedPortal ?? null,
   );
   const [photo, setPhoto] = useState<string | null>(null); // Final cropped photo
-  const [rawPhoto, setRawPhoto] = useState<string | null>(null); // Original photo for cropping
-  React.useEffect(() => () => {
-    if (rawPhoto?.startsWith("blob:")) URL.revokeObjectURL(rawPhoto);
+  const [rawPhoto, setRawPhoto] = useState<Blob | string | null>(null);
+  const [rawPhotoUrl, setRawPhotoUrl] = useState<string | null>(null);
+  React.useEffect(() => {
+    if (!rawPhoto || typeof rawPhoto === "string") {
+      setRawPhotoUrl(rawPhoto);
+      return;
+    }
+    const url = URL.createObjectURL(rawPhoto);
+    setRawPhotoUrl(url);
+    return () => URL.revokeObjectURL(url);
   }, [rawPhoto]);
   const [enrollmentResult, setEnrollmentResult] = useState<{
     numInscription: string;
@@ -175,6 +182,7 @@ export default function InscriptionForm({
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
+  const cropImageRef = React.useRef<React.RefObject<HTMLImageElement> | null>(null);
   const [mode, setMode] = useState<"choice" | "camera" | "crop">("choice");
 
   const [cameraError, setCameraError] = useState<boolean | string>(false);
@@ -534,14 +542,6 @@ export default function InscriptionForm({
     setStep("bank-reference");
   };
 
-  const capture = React.useCallback(() => {
-    const imageSrc = webcamRef.current?.getScreenshot();
-    if (imageSrc) {
-      setRawPhoto(imageSrc);
-      setMode("crop");
-    }
-  }, [webcamRef]);
-
   const onCropComplete = (_croppedArea: Area, croppedAreaPixels: Area) => {
     setCroppedAreaPixels(croppedAreaPixels);
   };
@@ -562,9 +562,9 @@ export default function InscriptionForm({
   };
 
   const handleCropValidation = async () => {
-    if (!rawPhoto || !croppedAreaPixels) return;
+    if (!rawPhotoUrl || !croppedAreaPixels) return;
     await processImage(async () => {
-      const croppedImage = await getCroppedImg(rawPhoto, croppedAreaPixels);
+      const croppedImage = await getCroppedImg(rawPhotoUrl, croppedAreaPixels, cropImageRef.current?.current);
       if (currentStepRef.current !== "photo-capture") return;
       setPhoto(croppedImage);
       setRawPhoto(null);
@@ -729,13 +729,41 @@ export default function InscriptionForm({
     setCameraError(false);
   };
 
+  const capture = () => {
+    void processImage(async () => {
+      const video = webcamRef.current?.video;
+      if (!video?.videoWidth || !video.videoHeight) throw new Error("La caméra n’est pas encore prête. Réessayez.");
+      const canvas = document.createElement("canvas");
+      try {
+        const scale = Math.min(1, PHOTO_SOURCE_OPTIONS.maxDimension / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Impossible de préparer la photo sur cet appareil.");
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        // Release the live camera before encoding/cropping, including on phones.
+        (video.srcObject as MediaStream | null)?.getTracks().forEach(track => track.stop());
+        setMode("choice");
+        const source = await canvasToJpeg(canvas, PHOTO_SOURCE_OPTIONS.quality);
+        if (currentStepRef.current !== "photo-capture") return;
+        setCrop({ x: 0, y: 0 });
+        setZoom(1);
+        setCroppedAreaPixels(null);
+        setRawPhoto(source);
+        setMode("crop");
+      } finally {
+        canvas.width = canvas.height = 0;
+      }
+    });
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     // Reset input so same file can be selected again
     e.target.value = "";
     if (!file) return;
     void processImage(async () => {
-      const source = await compressImage(file, PHOTO_SOURCE_OPTIONS);
+      const source = await compressImageBlob(file, PHOTO_SOURCE_OPTIONS);
       if (currentStepRef.current !== "photo-capture") return;
       setCrop({ x: 0, y: 0 });
       setZoom(1);
@@ -1345,9 +1373,12 @@ export default function InscriptionForm({
                     <div className="grid w-full gap-3 sm:grid-cols-2">
                       <button
                         disabled={isProcessingImage}
-                        onClick={() =>
-                          isMobile ? triggerNativeCamera() : setMode("camera")
-                        }
+                        onClick={() => {
+                          persistDraft();
+                          setCameraError(false);
+                          if (isMobile && (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)) triggerNativeCamera();
+                          else setMode("camera");
+                        }}
                         className="flex flex-col items-center justify-center p-5 rounded-lg border border-slate-100 bg-slate-50 hover:border-primary hover:bg-primary/5 transition-colors gap-4 group"
                       >
                         <div className="size-12 rounded-lg bg-primary/10 flex items-center justify-center transition-transform">
@@ -1380,23 +1411,19 @@ export default function InscriptionForm({
                           <Webcam
                             audio={false}
                             ref={webcamRef}
-                            screenshotFormat="image/png"
-                            forceScreenshotSourceSize
                             videoConstraints={{
                               facingMode: "user",
-                              width: { ideal: 1920 },
-                              height: { ideal: 1440 },
+                              width: { ideal: 1920, max: 2560 },
+                              height: { ideal: 1440, max: 2560 },
                             }}
                             onUserMediaError={(err) => {
-                              console.error("Erreur caméra :", err);
-                              // Extract error name or message
                               const errorMessage =
                                 typeof err === "string"
                                   ? err
                                   : err.message ||
                                     err.name ||
                                     "Erreur inconnue";
-                              setCameraError(errorMessage); // We'll need to change setCameraError type or state
+                              setCameraError(errorMessage);
                             }}
                             className="w-full h-full object-cover"
                           />
@@ -1414,30 +1441,37 @@ export default function InscriptionForm({
                           </div>
                         )}
                       </div>
-                      <Button
-                        onClick={capture}
-                        disabled={!!cameraError}
-                        className="w-full max-w-xs bg-primary hover:bg-primary/90 text-white h-11 rounded-lg font-medium transition-colors shadow-none"
-                      >
-                        <Camera className="w-5 h-5 mr-2" />
-                        Capturer
-                      </Button>
+                      {cameraError ? (
+                        <Button onClick={triggerNativeCamera} variant="outline" className="w-full max-w-xs">
+                          Utiliser l’appareil photo
+                        </Button>
+                      ) : (
+                        <Button
+                          onClick={capture}
+                          disabled={isProcessingImage}
+                          className="w-full max-w-xs bg-primary hover:bg-primary/90 text-white h-11 rounded-lg font-medium transition-colors shadow-none"
+                        >
+                          <Camera className="w-5 h-5 mr-2" />
+                          Capturer
+                        </Button>
+                      )}
                     </div>
                   )}
                 </>
               )}
 
-              {rawPhoto && mode === "crop" && (
+              {rawPhoto && rawPhotoUrl && mode === "crop" && (
                 <div className="w-full flex flex-col items-center gap-6">
                   <div className="relative w-full max-w-[300px] h-[300px] bg-slate-900 rounded-xl overflow-hidden">
                     <Cropper
-                      image={rawPhoto}
+                      image={rawPhotoUrl}
                       crop={crop}
                       zoom={zoom}
                       aspect={1}
                       onCropChange={setCrop}
                       onCropComplete={onCropComplete}
                       onZoomChange={setZoom}
+                      setImageRef={ref => { cropImageRef.current = ref; }}
                       mediaProps={{ onError: () => {
                         setError("Image illisible. Choisissez une autre photo.");
                         setRawPhoto(null);

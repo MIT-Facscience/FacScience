@@ -3,8 +3,10 @@ import { canvasToJpeg, imageBlobToDataUrl, loadImage, PHOTO_IMAGE_OPTIONS } from
 export default async function getCroppedImg(
   imageSrc: string,
   pixelCrop: { x: number; y: number; width: number; height: number },
+  preview?: HTMLImageElement | null,
 ): Promise<string> {
-  const image = await loadImage(imageSrc);
+  // Reuse the already decoded crop preview instead of decoding a second copy.
+  const image = preview?.complete && preview.naturalWidth ? preview : await loadImage(imageSrc);
   const scale = Math.min(1, PHOTO_IMAGE_OPTIONS.maxDimension / Math.max(pixelCrop.width, pixelCrop.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(pixelCrop.width * scale));
@@ -20,6 +22,7 @@ export default async function getCroppedImg(
       0, 0, canvas.width, canvas.height);
     return await imageBlobToDataUrl(await canvasToJpeg(canvas, PHOTO_IMAGE_OPTIONS.quality));
   } finally {
+    if (image !== preview) image.removeAttribute("src");
     canvas.width = canvas.height = 0;
   }
 }

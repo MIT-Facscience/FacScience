@@ -8,6 +8,8 @@ PUBLIC_TEST_URL permet de tester un autre serveur local, y compris le build serv
 
 Pour reproduire les erreurs de modules JavaScript sur téléphone, exécuter aussi ce test sur le build de production (`PUBLIC_TEST_URL=http://127.0.0.1:4173`). Il bloque tous les scripts supplémentaires après l’ouverture de l’étape photo : compression, recadrage et documents doivent rester utilisables sans rechargement ni perte du brouillon. Il vérifie aussi le traitement de secours lorsque les workers sont bloqués et la nouvelle tentative après une image illisible.
 
+Le même test couvre les photos de 48 mégapixels, le décodage directement réduit, les orientations EXIF, la libération des décodeurs et des workers, les sources conservées comme Blob et les anciens brouillons. Un échec mémoire simulé ne doit pas relancer une autre allocation ni perdre l’étape. La caméra intégrée utilise un flux vidéo simulé : elle doit éviter le sélecteur externe et arrêter le flux après la capture ou quand on quitte l’étape. Le sélecteur natif reste disponible en cas de refus de permission. Ces vérifications ne mesurent pas la RAM d’un téléphone réel.
+
 Pour vérifier le premier affichage sur le build de production, construire le site et lancer son aperçu :
 
     npm run build

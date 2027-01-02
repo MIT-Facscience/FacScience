@@ -1,4 +1,5 @@
 import ImageCompressionWorker from "./imageCompression.worker?worker&inline";
+import { decodeImage, IMAGE_MEMORY_ERROR, isImageMemoryError } from "./imageDecode";
 
 export interface ImageCompressionOptions {
   maxDimension: number;
@@ -19,13 +20,17 @@ export interface ImageCompressionResponse {
   id: number;
   blob?: Blob;
   error?: string;
+  unsupported?: boolean;
 }
 
 export function loadImage(source: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("Image illisible. Choisissez une autre image JPEG, PNG ou WebP."));
+    image.onerror = () => {
+      image.removeAttribute("src");
+      reject(new Error("Image illisible. Choisissez une autre image JPEG, PNG ou WebP."));
+    };
     image.src = source;
   });
 }
@@ -49,76 +54,93 @@ export function canvasToJpeg(canvas: HTMLCanvasElement, quality: number): Promis
 }
 
 async function compressOnMainThread(file: Blob, options: ImageCompressionOptions): Promise<Blob> {
-  const url = URL.createObjectURL(file);
   const canvas = document.createElement("canvas");
+  let decoded: Awaited<ReturnType<typeof decodeImage>> = null;
+  let image: HTMLImageElement | undefined;
+  let url: string | undefined;
   try {
-    const image = await loadImage(url);
-    const scale = Math.min(1, options.maxDimension / Math.max(image.naturalWidth, image.naturalHeight));
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    decoded = await decodeImage(file, options.maxDimension);
+    if (!decoded) {
+      // Older browsers and additional image formats supported by the browser.
+      url = URL.createObjectURL(file);
+      image = await loadImage(url);
+    }
+    const width = decoded?.width ?? image!.naturalWidth;
+    const height = decoded?.height ?? image!.naturalHeight;
+    const scale = Math.min(1, options.maxDimension / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Impossible de préparer l’image sur cet appareil.");
     // Preserve transparent document scans on white paper when saving as JPEG.
     context.fillStyle = "#fff";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.imageSmoothingQuality = "high";
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    context.drawImage(decoded?.source ?? image!, 0, 0, canvas.width, canvas.height);
+    const originalSize = decoded?.originalSize ?? { width, height };
+    // The decoder's pixels are no longer needed while the JPEG encoder runs.
+    decoded?.close();
+    decoded = null;
+    image?.removeAttribute("src");
     const compressed = await canvasToJpeg(canvas, options.quality);
-    return scale === 1 && file.type === "image/jpeg" && file.size <= compressed.size ? file : compressed;
+    return Math.max(originalSize.width, originalSize.height) <= options.maxDimension &&
+      file.type === "image/jpeg" && file.size <= compressed.size ? file : compressed;
   } finally {
-    URL.revokeObjectURL(url);
+    decoded?.close();
+    image?.removeAttribute("src");
+    if (url) URL.revokeObjectURL(url);
     canvas.width = canvas.height = 0;
   }
 }
 
-let worker: Worker | null = null;
 let workerUnavailable = false;
-let nextId = 0;
-const pending = new Map<number, { resolve: (blob: Blob) => void; reject: (error: Error) => void }>();
 
-function compressInWorker(file: Blob, options: ImageCompressionOptions): Promise<Blob> {
-  if (!worker) {
-    // Keep processing available when a phone loses connectivity after opening the form.
-    worker = new ImageCompressionWorker();
-    worker.onmessage = ({ data }: MessageEvent<ImageCompressionResponse>) => {
-      const request = pending.get(data.id);
-      pending.delete(data.id);
-      if (data.blob) request?.resolve(data.blob);
-      else request?.reject(new Error(data.error || "Image illisible."));
-    };
-    worker.onerror = () => {
-      workerUnavailable = true;
-      worker?.terminate();
-      worker = null;
-      for (const request of pending.values()) request.reject(new Error("Traitement indisponible."));
-      pending.clear();
-    };
-  }
-  const currentWorker = worker;
+function compressInWorker(file: Blob, options: ImageCompressionOptions): Promise<Blob | null> {
   return new Promise((resolve, reject) => {
-    const id = ++nextId;
-    pending.set(id, { resolve, reject });
+    let worker: Worker | undefined;
     try {
-      currentWorker.postMessage({ id, file, options } satisfies ImageCompressionRequest);
-    } catch (error) {
-      pending.delete(id);
-      reject(error);
+      // Inline code also works after a phone loses connectivity. Terminating each
+      // finished worker releases the decoder heap before cropping starts.
+      worker = new ImageCompressionWorker();
+      const activeWorker = worker;
+      activeWorker.onmessage = ({ data }: MessageEvent<ImageCompressionResponse>) => {
+        activeWorker.terminate();
+        if (data.blob) resolve(data.blob);
+        else if (data.unsupported) resolve(null);
+        else reject(new Error(data.error || "Image illisible. Choisissez une autre image JPEG, PNG ou WebP."));
+      };
+      activeWorker.onerror = event => {
+        event.preventDefault();
+        activeWorker.terminate();
+        workerUnavailable = true;
+        resolve(null);
+      };
+      activeWorker.postMessage({ id: 1, file, options } satisfies ImageCompressionRequest);
+    } catch {
+      worker?.terminate();
+      workerUnavailable = true;
+      resolve(null);
     }
   });
 }
 
-export async function compressImage(file: Blob, options = DOCUMENT_IMAGE_OPTIONS): Promise<string> {
-  let compressed: Blob;
-  if (!workerUnavailable && typeof Worker !== "undefined" &&
-      typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap === "function") {
-    try {
-      compressed = await compressInWorker(file, options);
-    } catch {
-      // Keep a canvas fallback for browsers or formats unsupported by createImageBitmap.
-      compressed = await compressOnMainThread(file, options);
+export async function compressImageBlob(file: Blob, options = DOCUMENT_IMAGE_OPTIONS): Promise<Blob> {
+  try {
+    if (!workerUnavailable && typeof Worker !== "undefined" &&
+        typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap === "function") {
+      const compressed = await compressInWorker(file, options);
+      if (compressed) return compressed;
     }
-  } else {
-    compressed = await compressOnMainThread(file, options);
+    return await compressOnMainThread(file, options);
+  } catch (error) {
+    if (isImageMemoryError(error)) throw new Error(IMAGE_MEMORY_ERROR);
+    if (error instanceof Error && ["EncodingError", "InvalidStateError"].includes(error.name)) {
+      throw new Error("Image illisible. Choisissez une autre image JPEG, PNG ou WebP.");
+    }
+    throw error;
   }
-  return imageBlobToDataUrl(compressed);
+}
+
+export async function compressImage(file: Blob, options = DOCUMENT_IMAGE_OPTIONS): Promise<string> {
+  return imageBlobToDataUrl(await compressImageBlob(file, options));
 }
