@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState } from "react";
+import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { motion, useAnimationControls, useReducedMotion } from "framer-motion";
 import { Fade } from "@/components/animate-ui/primitives/effects/fade";
@@ -12,14 +12,16 @@ import {
   Image as ImageIcon,
   Maximize2,
 } from "lucide-react";
-import type WebcamInstance from "react-webcam";
-import type { Area } from "react-easy-crop";
+import Webcam from "react-webcam";
+import Cropper, { type Area } from "react-easy-crop";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { Loader } from "@/components/ui/loader";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { compressImage, PHOTO_SOURCE_OPTIONS } from "@/lib/imageCompression";
+import getCroppedImg from "@/lib/imageUtils";
 import { toast } from "sonner";
 import { BACKEND_ADMIN_URL } from "@/lib/api";
 import { useIsMobile } from "@/components/ui/use-mobile";
@@ -54,9 +56,6 @@ import type {
   AuthorizedPortal, EligiblePortal, InscriptionStep, L1StudentInfo,
   ReenrollmentData, RegistrationDraft,
 } from "./registration-draft";
-
-const Webcam = lazy(() => import("react-webcam"));
-const Cropper = lazy(() => import("react-easy-crop"));
 
 const studentSchema = z
   .object({
@@ -179,7 +178,7 @@ export default function InscriptionForm({
   const [mode, setMode] = useState<"choice" | "camera" | "crop">("choice");
 
   const [cameraError, setCameraError] = useState<boolean | string>(false);
-  const webcamRef = React.useRef<WebcamInstance>(null);
+  const webcamRef = React.useRef<Webcam>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const cameraInputRef = React.useRef<HTMLInputElement>(null); // New ref for camera
 
@@ -565,7 +564,6 @@ export default function InscriptionForm({
   const handleCropValidation = async () => {
     if (!rawPhoto || !croppedAreaPixels) return;
     await processImage(async () => {
-      const { default: getCroppedImg } = await import("@/lib/imageUtils");
       const croppedImage = await getCroppedImg(rawPhoto, croppedAreaPixels);
       if (currentStepRef.current !== "photo-capture") return;
       setPhoto(croppedImage);
@@ -737,7 +735,6 @@ export default function InscriptionForm({
     e.target.value = "";
     if (!file) return;
     void processImage(async () => {
-      const { compressImage, PHOTO_SOURCE_OPTIONS } = await import("@/lib/imageCompression");
       const source = await compressImage(file, PHOTO_SOURCE_OPTIONS);
       if (currentStepRef.current !== "photo-capture") return;
       setCrop({ x: 0, y: 0 });
@@ -766,7 +763,6 @@ export default function InscriptionForm({
       const file = target.files?.[0];
       if (file) {
         void processImage(async () => {
-          const { compressImage } = await import("@/lib/imageCompression");
           const image = await compressImage(file);
           if (currentStepRef.current === "identity-documents") onFileRead(image);
         });
@@ -1381,41 +1377,29 @@ export default function InscriptionForm({
                     <div className="flex flex-col items-center gap-6 w-full">
                       <div className="relative w-full max-w-[320px] aspect-[4/5] bg-slate-900 rounded-lg overflow-hidden">
                         {!cameraError ? (
-                          <Suspense
-                            fallback={
-                              <div
-                                role="status"
-                                className="flex min-h-48 items-center justify-center text-sm text-slate-500"
-                              >
-                                <Loader compact className="mr-2" />
-                                Chargement…
-                              </div>
-                            }
-                          >
-                            <Webcam
-                              audio={false}
-                              ref={webcamRef}
-                              screenshotFormat="image/png"
-                              forceScreenshotSourceSize
-                              videoConstraints={{
-                                facingMode: "user",
-                                width: { ideal: 1920 },
-                                height: { ideal: 1440 },
-                              }}
-                              onUserMediaError={(err) => {
-                                console.error("Erreur caméra :", err);
-                                // Extract error name or message
-                                const errorMessage =
-                                  typeof err === "string"
-                                    ? err
-                                    : err.message ||
-                                      err.name ||
-                                      "Erreur inconnue";
-                                setCameraError(errorMessage); // We'll need to change setCameraError type or state
-                              }}
-                              className="w-full h-full object-cover"
-                            />
-                          </Suspense>
+                          <Webcam
+                            audio={false}
+                            ref={webcamRef}
+                            screenshotFormat="image/png"
+                            forceScreenshotSourceSize
+                            videoConstraints={{
+                              facingMode: "user",
+                              width: { ideal: 1920 },
+                              height: { ideal: 1440 },
+                            }}
+                            onUserMediaError={(err) => {
+                              console.error("Erreur caméra :", err);
+                              // Extract error name or message
+                              const errorMessage =
+                                typeof err === "string"
+                                  ? err
+                                  : err.message ||
+                                    err.name ||
+                                    "Erreur inconnue";
+                              setCameraError(errorMessage); // We'll need to change setCameraError type or state
+                            }}
+                            className="w-full h-full object-cover"
+                          />
                         ) : (
                           <div className="w-full h-full flex flex-col items-center justify-center p-6 text-slate-400 bg-slate-800">
                             <Camera className="w-12 h-12 mb-4 opacity-50" />
@@ -1446,32 +1430,20 @@ export default function InscriptionForm({
               {rawPhoto && mode === "crop" && (
                 <div className="w-full flex flex-col items-center gap-6">
                   <div className="relative w-full max-w-[300px] h-[300px] bg-slate-900 rounded-xl overflow-hidden">
-                    <Suspense
-                      fallback={
-                        <div
-                          role="status"
-                          className="flex min-h-48 items-center justify-center text-sm text-slate-500"
-                        >
-                          <Loader compact className="mr-2" />
-                          Chargement…
-                        </div>
-                      }
-                    >
-                      <Cropper
-                        image={rawPhoto}
-                        crop={crop}
-                        zoom={zoom}
-                        aspect={1}
-                        onCropChange={setCrop}
-                        onCropComplete={onCropComplete}
-                        onZoomChange={setZoom}
-                        mediaProps={{ onError: () => {
-                          setError("Image illisible. Choisissez une autre photo.");
-                          setRawPhoto(null);
-                          setMode("choice");
-                        } }}
-                      />
-                    </Suspense>
+                    <Cropper
+                      image={rawPhoto}
+                      crop={crop}
+                      zoom={zoom}
+                      aspect={1}
+                      onCropChange={setCrop}
+                      onCropComplete={onCropComplete}
+                      onZoomChange={setZoom}
+                      mediaProps={{ onError: () => {
+                        setError("Image illisible. Choisissez une autre photo.");
+                        setRawPhoto(null);
+                        setMode("choice");
+                      } }}
+                    />
                   </div>
                   <div className="w-full max-w-[300px] px-4">
                     <div className="flex items-center gap-2 mb-2 text-xs font-medium text-slate-400 tracking-normal">

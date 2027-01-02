@@ -1,3 +1,5 @@
+import ImageCompressionWorker from "./imageCompression.worker?worker&inline";
+
 export interface ImageCompressionOptions {
   maxDimension: number;
   quality: number;
@@ -76,7 +78,8 @@ const pending = new Map<number, { resolve: (blob: Blob) => void; reject: (error:
 
 function compressInWorker(file: Blob, options: ImageCompressionOptions): Promise<Blob> {
   if (!worker) {
-    worker = new Worker(new URL("./imageCompression.worker.ts", import.meta.url), { type: "module" });
+    // Keep processing available when a phone loses connectivity after opening the form.
+    worker = new ImageCompressionWorker();
     worker.onmessage = ({ data }: MessageEvent<ImageCompressionResponse>) => {
       const request = pending.get(data.id);
       pending.delete(data.id);

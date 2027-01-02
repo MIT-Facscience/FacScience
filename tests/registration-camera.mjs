@@ -21,11 +21,33 @@ async function fixture(options = {}) {
   let settingsCalls = 0;
   let submission;
   let verificationCalls = 0;
+  let blockPhotoScripts = false;
+  let lateScripts = 0;
+  let navigations = 0;
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(({ storageDisabled, imagesDisabled }) => {
+  page.on('request', request => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++;
+  });
+  await page.route('**/*', route => {
+    if (blockPhotoScripts && route.request().resourceType() === 'script') {
+      lateScripts++;
+      return route.abort('failed');
+    }
+    return route.continue();
+  });
+  await page.addInitScript(({ storageDisabled, imagesDisabled, blockWorkers }) => {
     localStorage.setItem('i18nextLng', 'fr');
     if (storageDisabled) Object.defineProperty(window, 'sessionStorage', { get() { throw new DOMException('Storage disabled', 'SecurityError'); } });
     if (imagesDisabled) Object.defineProperty(window, 'indexedDB', { get() { throw new DOMException('Storage disabled', 'SecurityError'); } });
+    if (blockWorkers) {
+      window.workerAttempts = 0;
+      window.Worker = class {
+        constructor() {
+          window.workerAttempts++;
+          throw new DOMException('Worker blocked', 'SecurityError');
+        }
+      };
+    }
   }, options);
   await page.route('**/api/Settings/public-routes', route => {
     settingsCalls++;
@@ -67,9 +89,11 @@ async function fixture(options = {}) {
     return canvas.toDataURL('image/jpeg', 0.95).split(',')[1];
   });
   const file = { name: 'camera.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(base64, 'base64') };
+  blockPhotoScripts = options.blockPhotoScripts || false;
   return { page, errors, file,
     settings: value => { settings = value; },
     failure: value => { failSettings = value; },
+    lateScripts: () => lateScripts, navigations: () => navigations,
     settingsCalls: () => settingsCalls, verificationCalls: () => verificationCalls, submission: () => submission };
 }
 
@@ -79,12 +103,12 @@ async function expectPhoto(page) {
   assert.equal(await page.locator('.registration-choice').count(), 0);
 }
 
-async function takePhoto(test) {
+async function takePhoto(test, gallery = false) {
   const { page, file } = test;
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Prendre une photo', exact: true }).click();
+  await page.getByRole('button', { name: gallery ? 'Importer / Galerie' : 'Prendre une photo', exact: true }).click();
   const capture = await chooser;
-  assert.equal(await capture.element().getAttribute('capture'), 'user');
+  assert.equal(await capture.element().getAttribute('capture'), gallery ? null : 'user');
   await page.evaluate(() => {
     document.dispatchEvent(new Event('visibilitychange'));
     window.dispatchEvent(new Event('focus'));
@@ -125,6 +149,33 @@ async function done(test, label) {
 }
 
 try {
+  const noLateScripts = await fixture({ blockPhotoScripts: true });
+  await takePhoto(noLateScripts);
+  await acceptPhoto(noLateScripts);
+  await noLateScripts.page.getByRole('checkbox', { name: "Je n'ai pas encore de CIN" }).check();
+  const documentChooser = noLateScripts.page.waitForEvent('filechooser');
+  await noLateScripts.page.getByText('Ajouter une photo', { exact: true }).click();
+  await (await documentChooser).setFiles(noLateScripts.file);
+  await noLateScripts.page.getByRole('img', { name: 'Acte de naissance', exact: true }).waitFor();
+  await imageSaved(noLateScripts.page, 'acteNaissanceImage');
+  assert.equal(noLateScripts.lateScripts(), 0, 'Photos, cropping and documents need no late JavaScript downloads');
+  assert.equal(noLateScripts.navigations(), 1, 'Image processing never reloads the form');
+  const imageDraft = await noLateScripts.page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), draftKey);
+  assert.equal(imageDraft.l1Data.baccNum, 'CAMERA-TEST');
+  assert.equal(imageDraft.values.referenceAdmin, 'ADMIN-CAMERA');
+  assert.equal(imageDraft.values.referencePedago, 'PEDAGO-CAMERA');
+  await done(noLateScripts, 'photo, cropping and document import work without late scripts and preserve the registration');
+
+  const noWorker = await fixture({ blockWorkers: true });
+  await noWorker.page.locator('input[type=file][capture]').setInputFiles({ name: 'invalid.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('not an image') });
+  await noWorker.page.getByText('Image illisible. Choisissez une autre image JPEG, PNG ou WebP.', { exact: true }).waitFor();
+  await expectPhoto(noWorker.page);
+  await takePhoto(noWorker, true);
+  await acceptPhoto(noWorker);
+  assert(await noWorker.page.evaluate(() => window.workerAttempts) > 0, 'Exercise the canvas fallback after a worker failure');
+  assert.equal(noWorker.navigations(), 1);
+  await done(noWorker, 'unavailable worker uses canvas; unreadable photos can be retried without losing the step');
+
   const full = await fixture({ previousRenewal: true });
   const { page } = full;
   const calls = full.verificationCalls();
