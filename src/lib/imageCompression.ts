@@ -8,7 +8,7 @@ export interface ImageCompressionOptions {
 
 export const DOCUMENT_IMAGE_OPTIONS: ImageCompressionOptions = { maxDimension: 2400, quality: 0.86 };
 export const PHOTO_IMAGE_OPTIONS: ImageCompressionOptions = { maxDimension: 1440, quality: 0.95 };
-export const PHOTO_SOURCE_OPTIONS: ImageCompressionOptions = { maxDimension: 2560, quality: 0.98 };
+export const PHOTO_SOURCE_OPTIONS: ImageCompressionOptions = { maxDimension: 2048, quality: 0.98 };
 
 export interface ImageCompressionRequest {
   id: number;
@@ -119,16 +119,19 @@ function compressInWorker(file: Blob, options: ImageCompressionOptions): Promise
         stop();
         workerUnavailable = true;
         if (isImageMemoryError(new Error(event.message))) { reject(new Error(IMAGE_MEMORY_ERROR)); return; }
-        resolve(null);
+        // A crashed worker may have exhausted its heap without reporting a
+        // specific message. Do not immediately decode the same source again.
+        reject(new Error("La préparation de la photo a été interrompue. Reprenez une photo en résolution standard ou choisissez-en une dans la galerie."));
       };
       timeout = setTimeout(() => {
         stop();
         reject(new Error("La préparation de la photo a été interrompue. Reprenez une photo ou choisissez-en une dans la galerie."));
       }, 45_000);
       activeWorker.postMessage({ id: 1, file, options } satisfies ImageCompressionRequest);
-    } catch {
+    } catch (error) {
       stop();
       workerUnavailable = true;
+      if (isImageMemoryError(error)) { reject(new Error(IMAGE_MEMORY_ERROR)); return; }
       resolve(null);
     }
   });

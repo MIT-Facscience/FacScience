@@ -1,4 +1,5 @@
 import type { RegistrationFlow } from "./InscriptionChoices";
+import { clearCameraAttempt } from "./native-photo-state";
 
 export type InscriptionStep =
   | "selection" | "l1-form" | "others-form"
@@ -75,6 +76,7 @@ export interface RegistrationImages {
 }
 
 const DRAFT_KEY = "facsciences:inscription:v1";
+const RECOVERY_KEY = "facsciences:inscription:recovery:v1";
 const MAX_AGE = 4 * 60 * 60 * 1000;
 const steps: InscriptionStep[] = [
   "selection", "l1-form", "others-form", "others-portal-selection",
@@ -89,12 +91,25 @@ export function isInscriptionStep(value: unknown): value is InscriptionStep {
 // Only the small text snapshot is synchronous. Photos stay out of sessionStorage
 // and are written separately, so typing never serializes megabytes of images.
 export function saveRegistrationDraft(draft: RegistrationDraft) {
-  try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* Storage can be disabled. */ }
+  const snapshot = JSON.stringify(draft);
+  let recoverable = false;
+  try { sessionStorage.setItem(DRAFT_KEY, snapshot); } catch { /* Storage can be disabled. */ }
+  // Android can destroy Chrome's activity while the native camera is open.
+  // A new activity may have an empty sessionStorage, so keep the small text
+  // snapshot on disk as well. Images are never written to localStorage.
+  try { localStorage.setItem(RECOVERY_KEY, snapshot); recoverable = true; } catch { /* Storage can be disabled. */ }
+  // A document navigation requires a backup that survives losing the tab.
+  return recoverable;
 }
 
 export function readRegistrationDraft(academicYear: string): RegistrationDraft | null {
   try {
-    const draft: RegistrationDraft | null = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null");
+    let snapshot: string | null = null;
+    try { snapshot = sessionStorage.getItem(DRAFT_KEY); } catch { /* Try the recovery snapshot. */ }
+    if (!snapshot) {
+      try { snapshot = localStorage.getItem(RECOVERY_KEY); } catch { /* Storage can be disabled. */ }
+    }
+    const draft: RegistrationDraft | null = JSON.parse(snapshot || "null");
     if (!draft) return null;
     if (typeof draft.id !== "string" || draft.academicYear !== academicYear ||
         !Number.isFinite(draft.updatedAt) || Date.now() - draft.updatedAt > MAX_AGE ||
@@ -109,6 +124,8 @@ export function readRegistrationDraft(academicYear: string): RegistrationDraft |
       clearRegistrationDraft(typeof draft.id === "string" ? draft.id : undefined);
       return null;
     }
+    // Restore the tab snapshot before the form or the capture page checkpoints it.
+    try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* Recovery still works. */ }
     return draft;
   } catch {
     clearRegistrationDraft();
@@ -161,18 +178,24 @@ export async function readRegistrationImages(id: string): Promise<RegistrationIm
 
 export async function saveRegistrationImages(id: string, images: RegistrationImages) {
   const db = await imageDatabase();
-  if (!db) return;
-  return new Promise<void>(resolve => {
+  if (!db) return false;
+  return new Promise<boolean>(resolve => {
     try {
       const transaction = db.transaction("images", "readwrite");
-      transaction.oncomplete = transaction.onerror = transaction.onabort = () => resolve();
+      transaction.oncomplete = () => resolve(true);
+      transaction.onerror = transaction.onabort = () => resolve(false);
       transaction.objectStore("images").put({ id, updatedAt: Date.now(), images } satisfies StoredImages);
-    } catch { resolve(); }
+    } catch { resolve(false); }
   });
 }
 
 export function clearRegistrationDraft(id?: string) {
   try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* Storage can be disabled. */ }
+  try {
+    const recovery = localStorage.getItem(RECOVERY_KEY);
+    if (!id || (recovery && JSON.parse(recovery).id === id)) localStorage.removeItem(RECOVERY_KEY);
+  } catch { /* Storage can be disabled. */ }
+  clearCameraAttempt();
   if (id) void imageDatabase().then(db => {
     try { db?.transaction("images", "readwrite").objectStore("images").delete(id); } catch { /* Best effort cleanup. */ }
   });

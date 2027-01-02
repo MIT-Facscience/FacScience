@@ -18,11 +18,23 @@ export default function InscriptionPage({
   academicYear: string;
   periods: RegistrationPeriods;
 }) {
-  const [draft] = useState(() => readRegistrationDraft(academicYear));
+  const [draft] = useState(() => {
+    const saved = readRegistrationDraft(academicYear);
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("photo") === "back") {
+      if (saved?.step === "photo-capture") return { ...saved, step: "bank-reference" as const };
+    }
+    return saved;
+  });
   const [flow, setFlow] = useState<RegistrationFlow | null>(draft?.flow ?? null);
   const [isComplete, setIsComplete] = useState(false);
 
   useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("photo") === "back") {
+      url.searchParams.delete("photo");
+      window.history.replaceState(window.history.state, "", url);
+    }
     if (draft) return;
     window.history.replaceState(
       {

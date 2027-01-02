@@ -21,6 +21,7 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { compressImage, compressImageBlob, PHOTO_SOURCE_OPTIONS } from "@/lib/imageCompression";
 import getCroppedImg from "@/lib/imageUtils";
+import { nativePhotoUrl } from "./native-photo-state";
 import { toast } from "sonner";
 import { BACKEND_ADMIN_URL } from "@/lib/api";
 import { useForm } from "react-hook-form";
@@ -135,6 +136,8 @@ export default function InscriptionForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = React.useRef(false);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
+  const [usePhotoPage] = useState(() => navigator.maxTouchPoints > 0 || window.matchMedia("(pointer: coarse)").matches);
+  const [nativePageUnavailable, setNativePageUnavailable] = useState(false);
   const processingImageRef = React.useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [flow, setFlow] = useState<RegistrationFlow | null>(initialFlow);
@@ -385,7 +388,7 @@ export default function InscriptionForm({
 
   const persistDraft = React.useCallback(() => {
     if (isRestoring || !flow || step === "selection" || step === "success") return;
-    saveRegistrationDraft({
+    return saveRegistrationDraft({
       id: draftId.current, academicYear, updatedAt: Date.now(), step, formStep, flow,
       isForeignBac, receiptMode, eligiblePortals, authorizedPortals, selectedPortal,
       l1Data, othersData, reenrollmentData, hasNoCin, values: form.getValues(),
@@ -417,6 +420,24 @@ export default function InscriptionForm({
     hasStoredImages.current = true;
     void saveRegistrationImages(draftId.current, { photo, rawPhoto, cinRectoImage, cinVersoImage, acteNaissanceImage });
   }, [acteNaissanceImage, cinRectoImage, cinVersoImage, isRestoring, photo, rawPhoto, step]);
+
+  const nativeNavigation = React.useRef(false);
+  React.useEffect(() => {
+    if (step !== "photo-capture" || isRestoring || photo || rawPhoto || nativeNavigation.current) return;
+    if (!usePhotoPage || nativePageUnavailable) return;
+    if (!persistDraft()) { setNativePageUnavailable(true); return; }
+    let cancelled = false;
+    // Commit before unloading the application. If storage is blocked, keep the
+    // existing form in memory rather than navigating away and losing its fields.
+    void saveRegistrationImages(draftId.current, { photo, rawPhoto, cinRectoImage, cinVersoImage, acteNaissanceImage }).then(saved => {
+      if (cancelled) return;
+      if (!saved) { setNativePageUnavailable(true); return; }
+      nativeNavigation.current = true;
+      window.dispatchEvent(new Event("facsciences:release-for-camera"));
+      window.location.replace(nativePhotoUrl(draftId.current, academicYear));
+    });
+    return () => { cancelled = true; };
+  }, [academicYear, acteNaissanceImage, cinRectoImage, cinVersoImage, isRestoring, nativePageUnavailable, persistDraft, photo, rawPhoto, step, usePhotoPage]);
 
   const changeReceiptMode = (value: "separate" | "combined") => {
     setReceiptMode(value);
@@ -1313,7 +1334,7 @@ export default function InscriptionForm({
                       accept="image/*"
                       capture="user"
                       aria-label="Prendre une photo"
-                      disabled={isProcessingImage}
+                      disabled={isProcessingImage || (usePhotoPage && !nativePageUnavailable)}
                       className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
                       onClick={() => { persistDraft(); setError(null); }}
                       onChange={handleFileUpload}
@@ -1330,7 +1351,7 @@ export default function InscriptionForm({
                       type="file"
                       accept="image/*"
                       aria-label="Importer / Galerie"
-                      disabled={isProcessingImage}
+                      disabled={isProcessingImage || (usePhotoPage && !nativePageUnavailable)}
                       className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
                       onClick={() => { persistDraft(); setError(null); }}
                       onChange={handleFileUpload}
@@ -1427,6 +1448,9 @@ export default function InscriptionForm({
             </div>
             {isProcessingImage && !rawPhoto && (
               <p role="status" className="mt-4 text-center text-sm text-slate-500">Préparation de l’image…</p>
+            )}
+            {usePhotoPage && !nativePageUnavailable && !photo && !rawPhoto && !isProcessingImage && (
+              <p role="status" className="mt-4 text-center text-sm text-slate-500">Préparation de l’appareil photo…</p>
             )}
             {error && <p role="alert" className="mt-4 text-sm text-red-600">{error}</p>}
           </section>

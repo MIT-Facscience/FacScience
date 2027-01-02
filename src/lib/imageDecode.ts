@@ -1,6 +1,6 @@
 // Read dimensions before decoding: a 200 MP JPEG must not become an 800 MB
 // pixel buffer just to produce a student-card photo.
-interface ImageSize { width: number; height: number; rotated: boolean; type: string }
+interface ImageSize { width: number; height: number; rotated: boolean; type: string; progressive?: boolean }
 interface DecodedImage {
   source: CanvasImageSource;
   width: number;
@@ -74,7 +74,7 @@ async function imageSize(file: Blob): Promise<ImageSize | null> {
       if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
         if (length < 8) return null;
         const frame = await read(offset + 4, 5);
-        return { width: frame.getUint16(3), height: frame.getUint16(1), rotated, type: "image/jpeg" };
+        return { width: frame.getUint16(3), height: frame.getUint16(1), rotated, type: "image/jpeg", progressive: marker === 0xc2 };
       }
       offset += 2 + length;
     }
@@ -115,9 +115,11 @@ const MAX_FULL_DECODE_PIXELS = 16_000_000;
 
 export async function decodeImage(file: Blob, maxDimension: number): Promise<DecodedImage | null> {
   const size = await imageSize(file);
-  if (!size?.width || !size.height) return null;
+  if (!size?.width || !size.height) throw new Error("Image illisible. Choisissez une autre image JPEG, PNG ou WebP.");
   const requiresScaledDecode = size.width * size.height > MAX_FULL_DECODE_PIXELS;
-  if (requiresScaledDecode && size.type !== "image/jpeg") throw new Error(IMAGE_TOO_LARGE_ERROR);
+  // Progressive JPEGs can retain full-size coefficient buffers even when their
+  // output is scaled. Never risk that allocation for a high-resolution file.
+  if (requiresScaledDecode && (size.type !== "image/jpeg" || size.progressive)) throw new Error(IMAGE_TOO_LARGE_ERROR);
   const scale = Math.min(1, maxDimension / Math.max(size.width, size.height));
   const width = Math.max(1, Math.round(size.width * scale));
   const height = Math.max(1, Math.round(size.height * scale));
@@ -127,6 +129,10 @@ export async function decodeImage(file: Blob, maxDimension: number): Promise<Dec
     try {
       decoder = new Decoder({ data: file.stream(), type: size.type, desiredWidth: width, desiredHeight: height });
       const { image } = await decoder.decode();
+      if (image.displayWidth * image.displayHeight > MAX_FULL_DECODE_PIXELS) {
+        image.close();
+        throw new Error(IMAGE_TOO_LARGE_ERROR);
+      }
       const activeDecoder = decoder;
       return { source: image, width: image.displayWidth, height: image.displayHeight, originalSize: size,
         close: () => { image.close(); activeDecoder.close(); } };
